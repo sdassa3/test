@@ -1,223 +1,616 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Player from './components/Player.jsx'
-import { CHANNELS, GROUPS, RADIO, byId, live, official } from './lib/channels.js'
+import { prepareImage, scanLabel, scanPhoto, scanText } from './lib/api.js'
 
-function ChannelLogo({ ch, size = 44 }) {
-  const [failed, setFailed] = useState(false)
+const round = (n) => Math.round(n)
+const one = (n) => Math.round(n * 10) / 10
+
+// Daily targets — editable in the goals panel.
+const DEFAULT_GOALS = { kcal: 2000, protein: 100, carbs: 250, fat: 65 }
+
+function loadGoals() {
+  try {
+    const raw = localStorage.getItem('nutriscan-goals')
+    if (raw) return { ...DEFAULT_GOALS, ...JSON.parse(raw) }
+  } catch {
+    /* private mode */
+  }
+  return DEFAULT_GOALS
+}
+
+function Ring({ value, goal, color, label, unit }) {
+  const pct = goal > 0 ? Math.min(1, value / goal) : 0
+  const R = 34
+  const C = 2 * Math.PI * R
   return (
-    <span
-      className="ch-logo"
-      style={{
-        width: size,
-        height: size,
-        background: failed ? ch.color : 'transparent',
-        fontSize: size * 0.28,
-      }}
-    >
-      {failed ? (
-        <span className="ch-logo-text">{ch.logoText}</span>
-      ) : (
-        <img src={ch.logo} alt={ch.name} onError={() => setFailed(true)} />
-      )}
-    </span>
+    <div className="ring-wrap">
+      <svg viewBox="0 0 80 80" className="ring">
+        <circle cx="40" cy="40" r={R} className="ring-track" />
+        <circle
+          cx="40"
+          cy="40"
+          r={R}
+          className="ring-fill"
+          stroke={color}
+          strokeDasharray={C}
+          strokeDashoffset={C * (1 - pct)}
+        />
+      </svg>
+      <div className="ring-mid">
+        <strong>{round(value)}</strong>
+        <span>
+          / {goal}
+          {unit}
+        </span>
+      </div>
+      <p className="ring-label">{label}</p>
+    </div>
   )
 }
 
 export default function App() {
-  const [activeId, setActiveId] = useState(null)
-  const [query, setQuery] = useState('')
-  const [radioId, setRadioId] = useState(null)
-  const audioRef = useRef(null)
-  const active = activeId ? byId(activeId) : null
+  const [tab, setTab] = useState('photo') // photo | text | label
+  const [preview, setPreview] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const [result, setResult] = useState(null)
+  const [label, setLabel] = useState(null)
+  const [text, setText] = useState('')
+  const [log, setLog] = useState([])
+  const [goals, setGoals] = useState(loadGoals)
+  const [showGoals, setShowGoals] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const fileRef = useRef(null)
 
-  // Filter channels by search (name, full name, tagline).
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return CHANNELS
-    return CHANNELS.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.full.toLowerCase().includes(q) ||
-        c.tagline.toLowerCase().includes(q) ||
-        String(c.number).includes(q),
-    )
-  }, [query])
+  useEffect(() => {
+    try {
+      localStorage.setItem('nutriscan-goals', JSON.stringify(goals))
+    } catch {
+      /* ignore */
+    }
+  }, [goals])
 
-  const grouped = useMemo(
+  const eaten = useMemo(
     () =>
-      GROUPS.filter((g) => g.id !== 'radio')
-        .map((g) => ({ ...g, items: filtered.filter((c) => c.group === g.id) }))
-        .filter((g) => g.items.length),
-    [filtered],
+      log.reduce(
+        (a, e) => ({
+          kcal: a.kcal + e.totals.kcal,
+          protein: a.protein + e.totals.protein,
+          carbs: a.carbs + e.totals.carbs,
+          fat: a.fat + e.totals.fat,
+        }),
+        { kcal: 0, protein: 0, carbs: 0, fat: 0 },
+      ),
+    [log],
   )
 
-  // Deep link support: #tv1 opens TV1 directly.
-  useEffect(() => {
-    const hash = window.location.hash.replace('#', '')
-    if (hash && byId(hash)) setActiveId(hash)
-  }, [])
-
-  const tune = useCallback((ch) => {
-    setActiveId(ch.id)
-    window.history.replaceState(null, '', `#${ch.id}`)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }, [])
-
-  const toggleRadio = (r) => {
-    const audio = audioRef.current
-    if (!audio) return
-    if (radioId === r.id) {
-      audio.pause()
-      setRadioId(null)
-      return
-    }
-    audio.src = r.url
-    audio.play().catch(() => setRadioId(null))
-    setRadioId(r.id)
+  const reset = () => {
+    setResult(null)
+    setLabel(null)
+    setError(null)
+    setPreview(null)
+    setText('')
   }
 
+  const runPhoto = useCallback(async (file) => {
+    setBusy(true)
+    setError(null)
+    setResult(null)
+    try {
+      const dataUrl = await prepareImage(file)
+      setPreview(dataUrl)
+      const data = await scanPhoto(dataUrl)
+      setResult(data)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const runLabel = useCallback(async (file) => {
+    setBusy(true)
+    setError(null)
+    setLabel(null)
+    try {
+      const dataUrl = await prepareImage(file, 1600, 0.9)
+      setPreview(dataUrl)
+      const data = await scanLabel(dataUrl)
+      setLabel(data)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const handleFile = (file) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setError('That is not an image file')
+      return
+    }
+    if (tab === 'label') runLabel(file)
+    else runPhoto(file)
+  }
+
+  // Drag & drop anywhere on the page, except while typing.
+  useEffect(() => {
+    const over = (e) => {
+      e.preventDefault()
+      setDragOver(true)
+    }
+    const leave = (e) => {
+      if (e.relatedTarget === null) setDragOver(false)
+    }
+    const drop = (e) => {
+      e.preventDefault()
+      setDragOver(false)
+      const f = e.dataTransfer?.files?.[0]
+      if (f) handleFile(f)
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+    }
+  })
+
+  const runText = async () => {
+    if (!text.trim()) return
+    setBusy(true)
+    setError(null)
+    setResult(null)
+    try {
+      const data = await scanText(text.trim())
+      setResult(data)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const editFood = (i, field, value) => {
+    setResult((r) => {
+      if (!r) return r
+      const foods = r.foods.map((f, idx) => {
+        if (idx !== i) return f
+        const next = { ...f, [field]: field === 'name' ? value : Math.max(0, Number(value) || 0) }
+        return next
+      })
+      const totals = foods.reduce(
+        (a, f) => ({
+          kcal: a.kcal + (f.kcal || 0),
+          protein: a.protein + (f.protein || 0),
+          carbs: a.carbs + (f.carbs || 0),
+          fat: a.fat + (f.fat || 0),
+        }),
+        { kcal: 0, protein: 0, carbs: 0, fat: 0 },
+      )
+      return {
+        ...r,
+        foods,
+        totals: {
+          kcal: round(totals.kcal),
+          protein: one(totals.protein),
+          carbs: one(totals.carbs),
+          fat: one(totals.fat),
+        },
+      }
+    })
+  }
+
+  const removeFood = (i) => {
+    setResult((r) => {
+      if (!r) return r
+      const foods = r.foods.filter((_, idx) => idx !== i)
+      const totals = foods.reduce(
+        (a, f) => ({
+          kcal: a.kcal + (f.kcal || 0),
+          protein: a.protein + (f.protein || 0),
+          carbs: a.carbs + (f.carbs || 0),
+          fat: a.fat + (f.fat || 0),
+        }),
+        { kcal: 0, protein: 0, carbs: 0, fat: 0 },
+      )
+      return {
+        ...r,
+        foods,
+        totals: {
+          kcal: round(totals.kcal),
+          protein: one(totals.protein),
+          carbs: one(totals.carbs),
+          fat: one(totals.fat),
+        },
+      }
+    })
+  }
+
+  const addToLog = () => {
+    if (!result?.foods?.length) return
+    setLog((l) => [
+      {
+        id: Date.now(),
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        items: result.foods.map((f) => f.name).join(', '),
+        totals: result.totals,
+      },
+      ...l,
+    ])
+    reset()
+  }
+
+  const undo = (id) => setLog((l) => l.filter((e) => e.id !== id))
+  const clearDay = () => setLog([])
+
   return (
-    <div className="app tv-app">
-      <header className="tv-top">
+    <div className="app">
+      <header className="topbar">
         <div className="brand">
-          <span className="brand-icon">📺</span>
+          <span className="brand-icon">🥗</span>
           <div>
-            <h1>TV Malaysia</h1>
-            <p className="tagline">Siaran langsung — percuma, tanpa daftar</p>
+            <h1>NutriScan</h1>
+            <p className="tagline">Photo → calories, protein &amp; carbs</p>
           </div>
         </div>
-        <div className="tv-stats">
-          <span>{live.length} live</span>
-          <span>·</span>
-          <span>{CHANNELS.length} saluran</span>
-        </div>
+        <button className="icon-btn" onClick={() => setShowGoals((s) => !s)} title="Daily goals">
+          ⚙️
+        </button>
       </header>
 
-      {active && (
-        <section className="now-playing">
-          <div className="np-head">
-            <div className="np-info">
-              <ChannelLogo ch={active} size={48} />
-              <div>
-                <h2>
-                  {active.name} <span className="np-num">CH {active.number}</span>
-                </h2>
-                <p className="np-sub">{active.desc}</p>
-              </div>
-            </div>
-            <button className="btn" onClick={() => setActiveId(null)}>
-              ✕ Tutup
+      {showGoals && (
+        <section className="goals-panel">
+          <h3>Daily targets</h3>
+          <div className="goals-grid">
+            {[
+              ['kcal', 'Calories', 'kcal'],
+              ['protein', 'Protein', 'g'],
+              ['carbs', 'Carbs', 'g'],
+              ['fat', 'Fat', 'g'],
+            ].map(([key, name, unit]) => (
+              <label key={key}>
+                <span>
+                  {name} ({unit})
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  value={goals[key]}
+                  onChange={(e) =>
+                    setGoals((g) => ({ ...g, [key]: Math.max(0, +e.target.value || 0) }))
+                  }
+                />
+              </label>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="rings">
+        <Ring value={eaten.kcal} goal={goals.kcal} color="#f97316" label="Calories" unit="" />
+        <Ring value={eaten.protein} goal={goals.protein} color="#22c55e" label="Protein" unit="g" />
+        <Ring value={eaten.carbs} goal={goals.carbs} color="#38bdf8" label="Carbs" unit="g" />
+        <Ring value={eaten.fat} goal={goals.fat} color="#a855f7" label="Fat" unit="g" />
+      </section>
+
+      <div className="mode-tabs">
+        <button className={`tab ${tab === 'photo' ? 'active' : ''}`} onClick={() => { setTab('photo'); reset() }}>
+          📷 Scan food
+        </button>
+        <button className={`tab ${tab === 'text' ? 'active' : ''}`} onClick={() => { setTab('text'); reset() }}>
+          ✏️ Type it
+        </button>
+        <button className={`tab ${tab === 'label' ? 'active' : ''}`} onClick={() => { setTab('label'); reset() }}>
+          🏷 Label
+        </button>
+      </div>
+
+      {tab !== 'text' && !result && !label && (
+        <section
+          className={`dropzone ${dragOver ? 'over' : ''}`}
+          onClick={() => fileRef.current?.click()}
+        >
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              handleFile(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+          <div className="dz-icon">{busy ? '🔍' : dragOver ? '📥' : tab === 'label' ? '🏷' : '📷'}</div>
+          <p className="dz-main">
+            {busy
+              ? 'Analysing…'
+              : dragOver
+                ? 'Drop the photo'
+                : tab === 'label'
+                  ? 'Snap the nutrition label'
+                  : 'Snap your plate'}
+          </p>
+          <p className="dz-sub">
+            {tab === 'label'
+              ? 'Flat, readable, good light — we read per-100 g values'
+              : 'Point at the food — we estimate portions and macros'}
+          </p>
+        </section>
+      )}
+
+      {tab === 'text' && !result && (
+        <section className="text-panel">
+          <textarea
+            rows={4}
+            placeholder="e.g. nasi lemak with fried chicken and a teh tarik"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={500}
+          />
+          <button className="btn primary" onClick={runText} disabled={busy || !text.trim()}>
+            {busy ? 'Calculating…' : 'Calculate macros'}
+          </button>
+          <div className="examples">
+            {['nasi lemak + fried chicken', '2 roti canai and teh tarik', 'grilled chicken 200g with rice'].map(
+              (ex) => (
+                <button key={ex} className="chip" onClick={() => setText(ex)}>
+                  {ex}
+                </button>
+              ),
+            )}
+          </div>
+        </section>
+      )}
+
+      {busy && tab !== 'text' && preview && (
+        <section className="scanning">
+          <img src={preview} alt="meal" />
+          <div className="scan-line" />
+          <p>{tab === 'label' ? 'Reading the label…' : 'Identifying food…'}</p>
+        </section>
+      )}
+
+      {error && (
+        <section className="err-card">
+          <p>⚠️ {error}</p>
+          <button className="btn" onClick={reset}>
+            Try again
+          </button>
+        </section>
+      )}
+
+      {label && (
+        <section className="result">
+          <div className="result-head">
+            <h2>{label.productName || 'Nutrition label'}</h2>
+            <button className="btn" onClick={reset}>
+              ✕
             </button>
           </div>
-
-          {active.stream ? (
-            <Player key={active.id} channel={active} onError={() => {}} />
-          ) : (
-            <div className="official-card">
-              <div className="oc-icon">🔒</div>
-              <div>
-                <h3>{active.name} disiarkan oleh {active.officialName}</h3>
-                <p>
-                  Penyiarnya mengehadkan siaran ini kepada pemain rasmi mereka sahaja. Tonton
-                  secara sah di laman rasmi:
-                </p>
-                <a
-                  className="btn primary"
-                  href={active.official}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  ▶ Buka {active.officialName} ↗
-                </a>
-              </div>
+          <p className="label-note">Per 100 g</p>
+          <div className="macro-grid">
+            <div className="macro kcal">
+              <strong>{label.per100.kcal}</strong>
+              <span>kcal</span>
             </div>
+            <div className="macro p">
+              <strong>{label.per100.protein}</strong>
+              <span>protein g</span>
+            </div>
+            <div className="macro c">
+              <strong>{label.per100.carbs}</strong>
+              <span>carbs g</span>
+            </div>
+            <div className="macro f">
+              <strong>{label.per100.fat}</strong>
+              <span>fat g</span>
+            </div>
+          </div>
+          <div className="portion-row">
+            <label>
+              Your portion (g)
+              <input
+                type="number"
+                min="1"
+                defaultValue={100}
+                onChange={(e) => {
+                  const g = Math.max(1, +e.target.value || 100)
+                  const s = g / 100
+                  setLabel((l) => ({
+                    ...l,
+                    per100: l.per100,
+                    portion: {
+                      grams: g,
+                      kcal: Math.round(l.per100.kcal * s),
+                      protein: one(l.per100.protein * s),
+                      carbs: one(l.per100.carbs * s),
+                      fat: one(l.per100.fat * s),
+                    },
+                  }))
+                }}
+              />
+            </label>
+            {label.portion && (
+              <div className="portion-out">
+                <strong>{label.portion.kcal} kcal</strong>
+                <span>
+                  P {label.portion.protein}g · C {label.portion.carbs}g · F {label.portion.fat}g
+                </span>
+              </div>
+            )}
+          </div>
+          {label.portion && (
+            <button
+              className="btn primary wide"
+              onClick={() => {
+                const p = label.portion
+                setLog((l) => [
+                  {
+                    id: Date.now(),
+                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                    items: `${label.productName || 'Label'} ${p.grams}g`,
+                    totals: { kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat },
+                  },
+                  ...l,
+                ])
+                reset()
+              }}
+            >
+              ＋ Add to today
+            </button>
           )}
         </section>
       )}
 
-      {!active && (
-        <>
-          <div className="search-wrap">
-            <input
-              type="search"
-              placeholder="🔍 Cari saluran… (TV1, TV3, Okey)"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+      {result && (
+        <section className="result">
+          <div className="result-head">
+            <h2>
+              {result.foods.length} item{result.foods.length > 1 ? 's' : ''} found
+            </h2>
+            <button className="btn" onClick={reset}>
+              ✕
+            </button>
           </div>
 
-          <button className="hero-play" onClick={() => tune(byId('tv1'))}>
-            <span className="hp-icon">▶</span>
-            <span>
-              <strong>Tonton TV1 Live</strong>
-              <em>Saluran perdana negara</em>
-            </span>
-          </button>
+          {preview && <img className="result-thumb" src={preview} alt="meal" />}
 
-          {grouped.map((g) => (
-            <section key={g.id} className="group">
-              <div className="group-head">
-                <h2>{g.label}</h2>
-                <span className="group-blurb">{g.blurb}</span>
-              </div>
-              <div className="ch-grid">
-                {g.items.map((ch) => (
-                  <button
-                    key={ch.id}
-                    className={`ch-card ${ch.stream ? 'playable' : 'external'}`}
-                    onClick={() => tune(ch)}
-                  >
-                    <ChannelLogo ch={ch} />
-                    <div className="ch-meta">
-                      <span className="ch-name">{ch.name}</span>
-                      <span className="ch-tag">{ch.tagline}</span>
-                    </div>
-                    <span className="ch-badge">
-                      {ch.stream ? (ch.id === activeId ? '▶' : 'LIVE') : '↗'}
-                    </span>
+          <div className="macro-grid">
+            <div className="macro kcal">
+              <strong>{result.totals.kcal}</strong>
+              <span>kcal</span>
+            </div>
+            <div className="macro p">
+              <strong>{result.totals.protein}</strong>
+              <span>protein g</span>
+            </div>
+            <div className="macro c">
+              <strong>{result.totals.carbs}</strong>
+              <span>carbs g</span>
+            </div>
+            <div className="macro f">
+              <strong>{result.totals.fat}</strong>
+              <span>fat g</span>
+            </div>
+          </div>
+
+          <ul className="food-list">
+            {result.foods.map((f, i) => (
+              <li key={`${f.name}-${i}`} className="food-row">
+                <div className="food-main">
+                  <input
+                    className="food-name"
+                    value={f.name}
+                    onChange={(e) => editFood(i, 'name', e.target.value)}
+                  />
+                  <span className={`conf ${f.confidence}`}>{f.confidence}</span>
+                </div>
+                <div className="food-nums">
+                  <label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={f.grams}
+                      onChange={(e) => editFood(i, 'grams', e.target.value)}
+                    />
+                    g
+                  </label>
+                  <label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={f.kcal}
+                      onChange={(e) => editFood(i, 'kcal', e.target.value)}
+                    />
+                    kcal
+                  </label>
+                  <label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={f.protein}
+                      onChange={(e) => editFood(i, 'protein', e.target.value)}
+                    />
+                    P
+                  </label>
+                  <label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={f.carbs}
+                      onChange={(e) => editFood(i, 'carbs', e.target.value)}
+                    />
+                    C
+                  </label>
+                  <label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={f.fat}
+                      onChange={(e) => editFood(i, 'fat', e.target.value)}
+                    />
+                    F
+                  </label>
+                  <button className="del" onClick={() => removeFood(i)} title="Remove">
+                    ✕
                   </button>
-                ))}
-              </div>
-            </section>
-          ))}
+                </div>
+              </li>
+            ))}
+          </ul>
 
-          {filtered.length === 0 && (
-            <p className="no-result">Tiada saluran sepadan dengan "{query}".</p>
-          )}
+          {result.note && <p className="note">ℹ️ {result.note}</p>}
 
-          <section className="group">
-            <div className="group-head">
-              <h2>📻 Radio RTM</h2>
-              <span className="group-blurb">Dengar langsung</span>
-            </div>
-            <div className="radio-grid">
-              {RADIO.map((r) => (
-                <button
-                  key={r.id}
-                  className={`radio-card ${radioId === r.id ? 'on' : ''}`}
-                  onClick={() => toggleRadio(r)}
-                >
-                  <span className="radio-dot" style={{ background: r.color }} />
-                  <span className="radio-name">{r.name}</span>
-                  <span className="radio-state">{radioId === r.id ? '⏸' : '▶'}</span>
-                </button>
-              ))}
-            </div>
-            <audio ref={audioRef} preload="none" onEnded={() => setRadioId(null)} />
-          </section>
-
-          <footer className="foot">
-            <p>
-              📡 Siaran RTM dipancarkan terus dari pelayan rasmi RTM (CloudFront). Saluran Media
-              Prima hanya boleh ditonton melalui pemain rasmi mereka — tiada siaran semula di sini.
-            </p>
-            <p className="foot-sub">
-              Semua tanda dagangan milik penyiar masing-masing. Kami tidak menyimpan atau mengehos
-              semula sebarang kandungan.
-            </p>
-          </footer>
-        </>
+          <button className="btn primary wide" onClick={addToLog}>
+            ＋ Add {result.totals.kcal} kcal to today
+          </button>
+        </section>
       )}
+
+      {log.length > 0 && (
+        <section className="log">
+          <div className="log-head">
+            <h2>Today</h2>
+            <button className="btn small" onClick={clearDay}>
+              Clear
+            </button>
+          </div>
+          <ul>
+            {log.map((e) => (
+              <li key={e.id}>
+                <div>
+                  <span className="log-time">{e.time}</span>
+                  <span className="log-items">{e.items}</span>
+                </div>
+                <div className="log-right">
+                  <strong>{e.totals.kcal} kcal</strong>
+                  <span>
+                    P {e.totals.protein} · C {e.totals.carbs} · F {e.totals.fat}
+                  </span>
+                  <button className="del" onClick={() => undo(e.id)} title="Remove">
+                    ✕
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <footer className="foot">
+        <p>
+          🍽 Estimates only — portions are inferred from photos, so real values vary. Not medical
+          advice.
+        </p>
+        <p className="foot-sub">Photos are sent to the vision model for analysis and never stored.</p>
+      </footer>
     </div>
   )
 }

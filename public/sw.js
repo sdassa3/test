@@ -1,9 +1,9 @@
-// TV Malaysia service worker.
-//   /assets/*  → cache-first (Vite hashes filenames; cached copies are immutable)
-//   pages      → network-first, cache fallback for offline
-//   HLS (.m3u8/.ts) → never cached; live streams must always hit the network
+// NutriScan service worker.
+//   /assets/* → cache-first (hashed build files never change)
+//   pages     → network-first with offline fallback
+//   /api/*    → never cached (always live model calls)
 const VERSION = 'v1'
-const CACHE = `tvmalaysia-${VERSION}`
+const CACHE = `nutriscan-${VERSION}`
 const PRECACHE = ['/', '/manifest.json', '/icons/icon-512.png']
 
 self.addEventListener('install', (e) => {
@@ -29,12 +29,9 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
+  if (url.pathname.startsWith('/api/')) return
 
-  // Never intercept video segments or manifests.
-  if (/\.(m3u8|ts|mp4|m4s|mpd|aac)$/i.test(url.pathname)) return
-
-  // Hashed build assets: cache-first.
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/logos/')) {
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
     e.respondWith(
       caches.match(req).then(
         (hit) =>
@@ -49,7 +46,6 @@ self.addEventListener('fetch', (e) => {
     return
   }
 
-  // Pages: network-first, fall back to cached shell offline.
   e.respondWith(
     fetch(req)
       .then((res) => {

@@ -1,13 +1,13 @@
 {
-  "name": "TV Malaysia — Siaran Langsung",
-  "short_name": "TV Malaysia",
-  "description": "Siaran langsung TV1, TV2, TV3, TV Okey, Berita RTM, TV6 dan radio RTM.",
+  "name": "NutriScan — Food & Calorie Scanner",
+  "short_name": "NutriScan",
+  "description": "Scan food photos to count calories, protein, carbs and fat.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "any",
-  "background_color": "#070a12",
-  "theme_color": "#070a12",
+  "orientation": "portrait",
+  "background_color": "#0a0f14",
+  "theme_color": "#0a0f14",
   "icons": [
     {
       "src": "/icons/icon-192.png",
