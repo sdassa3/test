@@ -571,6 +571,144 @@ select {
   color: #fca5a5;
 }
 
+.conf.agree {
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+}
+
+.conf.mixed {
+  background: rgba(250, 204, 21, 0.14);
+  color: #fde047;
+}
+
+/* ---------- multi-shot capture ---------- */
+
+.dropzone.has-shots {
+  padding: 22px 16px;
+  border-style: solid;
+  border-color: var(--accent);
+  background: #11201a;
+}
+
+.shot-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.shot {
+  position: relative;
+  flex: 0 0 96px;
+  height: 96px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #000;
+}
+
+.shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.shot-num {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.shot-del {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.7);
+  border: none;
+  color: #fca5a5;
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.shot-add {
+  flex: 0 0 96px;
+  height: 96px;
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.shot-add:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.shot-add span {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.shot-add em {
+  font-style: normal;
+  font-size: 10px;
+}
+
+/* ---------- accuracy bar ---------- */
+
+.accuracy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acc-chip {
+  font-size: 10.5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-chip.good {
+  background: rgba(34, 197, 94, 0.13);
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #86efac;
+}
+
+.acc-chip.warn {
+  background: rgba(250, 204, 21, 0.12);
+  border-color: rgba(250, 204, 21, 0.4);
+  color: #fde047;
+}
+
 .food-nums {
   display: flex;
   gap: 5px;

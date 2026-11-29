@@ -48,6 +48,6 @@ export function prepareImage(file, maxEdge = 1280, quality = 0.82) {
   })
 }
 
-export const scanPhoto = (image, note) => post('/api/scan', { image, note })
+export const scanPhotos = (images) => post('/api/scan', { images })
 export const scanText = (text) => post('/api/text', { text })
 export const scanLabel = (image) => post('/api/label', { image })

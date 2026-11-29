@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { prepareImage, scanLabel, scanPhoto, scanText } from './lib/api.js'
+import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
 
 const round = (n) => Math.round(n)
 const one = (n) => Math.round(n * 10) / 10
@@ -49,8 +49,9 @@ function Ring({ value, goal, color, label, unit }) {
 
 export default function App() {
   const [tab, setTab] = useState('photo') // photo | text | label
-  const [preview, setPreview] = useState(null)
+  const [shots, setShots] = useState([]) // { id, dataUrl }
   const [busy, setBusy] = useState(false)
+  const [stage, setStage] = useState('') // scanning | reconciling
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
   const [label, setLabel] = useState(null)
@@ -87,50 +88,69 @@ export default function App() {
     setResult(null)
     setLabel(null)
     setError(null)
-    setPreview(null)
+    setShots([])
     setText('')
+    setStage('')
   }
 
-  const runPhoto = useCallback(async (file) => {
+  // Each added photo is prepared and appended; scanning runs once ≥1 shot exists
+  // and the user presses Scan (multiple shots trigger the consensus pass).
+  const addShot = useCallback(async (file) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setError('That is not an image file')
+      return
+    }
+    setError(null)
+    try {
+      const dataUrl = await prepareImage(file, 1280, 0.85)
+      setShots((s) => (s.length >= 3 ? s : [...s, { id: Date.now() + Math.random(), dataUrl }]))
+    } catch (e) {
+      setError(e.message)
+    }
+  }, [])
+
+  const runScan = useCallback(async () => {
+    if (!shots.length) return
     setBusy(true)
     setError(null)
     setResult(null)
+    setStage('scanning')
     try {
-      const dataUrl = await prepareImage(file)
-      setPreview(dataUrl)
-      const data = await scanPhoto(dataUrl)
+      // Give the UI a beat to paint the "reconciling" stage on multi-shot runs.
+      if (shots.length > 1) setTimeout(() => setStage('reconciling'), 4200)
+      const data = await scanPhotos(shots.map((s) => s.dataUrl))
       setResult(data)
     } catch (e) {
       setError(e.message)
     } finally {
       setBusy(false)
+      setStage('')
     }
-  }, [])
+  }, [shots])
 
   const runLabel = useCallback(async (file) => {
     setBusy(true)
     setError(null)
     setLabel(null)
+    setStage('scanning')
     try {
       const dataUrl = await prepareImage(file, 1600, 0.9)
-      setPreview(dataUrl)
+      setShots([{ id: Date.now(), dataUrl }])
       const data = await scanLabel(dataUrl)
       setLabel(data)
     } catch (e) {
       setError(e.message)
     } finally {
       setBusy(false)
+      setStage('')
     }
   }, [])
 
   const handleFile = (file) => {
     if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setError('That is not an image file')
-      return
-    }
     if (tab === 'label') runLabel(file)
-    else runPhoto(file)
+    else addShot(file)
   }
 
   // Drag & drop anywhere on the page, except while typing.
@@ -309,37 +329,79 @@ export default function App() {
       </div>
 
       {tab !== 'text' && !result && !label && (
-        <section
-          className={`dropzone ${dragOver ? 'over' : ''}`}
-          onClick={() => fileRef.current?.click()}
-        >
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            hidden
-            onChange={(e) => {
-              handleFile(e.target.files?.[0])
-              e.target.value = ''
-            }}
-          />
-          <div className="dz-icon">{busy ? '🔍' : dragOver ? '📥' : tab === 'label' ? '🏷' : '📷'}</div>
-          <p className="dz-main">
-            {busy
-              ? 'Analysing…'
-              : dragOver
-                ? 'Drop the photo'
-                : tab === 'label'
-                  ? 'Snap the nutrition label'
-                  : 'Snap your plate'}
-          </p>
-          <p className="dz-sub">
-            {tab === 'label'
-              ? 'Flat, readable, good light — we read per-100 g values'
-              : 'Point at the food — we estimate portions and macros'}
-          </p>
-        </section>
+        <>
+          <section
+            className={`dropzone ${dragOver ? 'over' : ''} ${shots.length ? 'has-shots' : ''}`}
+            onClick={() => !busy && fileRef.current?.click()}
+          >
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={(e) => {
+                handleFile(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+            <div className="dz-icon">
+              {busy ? '🔍' : dragOver ? '📥' : tab === 'label' ? '🏷' : shots.length ? '➕' : '📷'}
+            </div>
+            <p className="dz-main">
+              {busy
+                ? stage === 'reconciling'
+                  ? 'Cross-checking shots…'
+                  : 'Analysing…'
+                : dragOver
+                  ? 'Drop the photo'
+                  : tab === 'label'
+                    ? 'Snap the nutrition label'
+                    : shots.length
+                      ? 'Add another angle'
+                      : 'Snap your plate'}
+            </p>
+            <p className="dz-sub">
+              {tab === 'label'
+                ? 'Flat, readable, good light — we read per-100 g values'
+                : shots.length
+                  ? 'Up to 3 shots of the same plate — more angles means higher accuracy'
+                  : 'Point at the food. Then add a second and third angle for the most accurate result.'}
+            </p>
+          </section>
+
+          {tab === 'photo' && shots.length > 0 && (
+            <section className="shot-strip">
+              {shots.map((s, i) => (
+                <div key={s.id} className="shot">
+                  <img src={s.dataUrl} alt={`shot ${i + 1}`} />
+                  <span className="shot-num">{i + 1}</span>
+                  {!busy && (
+                    <button
+                      className="shot-del"
+                      onClick={() => setShots((all) => all.filter((x) => x.id !== s.id))}
+                      title="Remove"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {shots.length < 3 && !busy && (
+                <button className="shot-add" onClick={() => fileRef.current?.click()}>
+                  <span>＋</span>
+                  <em>Angle {shots.length + 1}</em>
+                </button>
+              )}
+            </section>
+          )}
+
+          {tab === 'photo' && shots.length > 0 && !busy && (
+            <button className="btn primary wide" onClick={runScan}>
+              🔍 Scan {shots.length > 1 ? `${shots.length} shots` : 'this plate'}
+            </button>
+          )}
+        </>
       )}
 
       {tab === 'text' && !result && (
@@ -366,11 +428,17 @@ export default function App() {
         </section>
       )}
 
-      {busy && tab !== 'text' && preview && (
+      {busy && shots.length > 0 && (
         <section className="scanning">
-          <img src={preview} alt="meal" />
+          <img src={shots[0].dataUrl} alt="meal" />
           <div className="scan-line" />
-          <p>{tab === 'label' ? 'Reading the label…' : 'Identifying food…'}</p>
+          <p>
+            {tab === 'label'
+              ? 'Reading the label…'
+              : stage === 'reconciling'
+                ? `Cross-checking ${shots.length} shots for consensus…`
+                : `Identifying food${shots.length > 1 ? ` (${shots.length} shots)` : ''}…`}
+          </p>
         </section>
       )}
 
@@ -477,7 +545,35 @@ export default function App() {
             </button>
           </div>
 
-          {preview && <img className="result-thumb" src={preview} alt="meal" />}
+          {(result.shots > 0 || result.agreement) && (
+            <div className="accuracy-bar">
+              {result.shots > 0 && (
+                <span className="acc-chip">
+                  📸 {result.shots} shot{result.shots > 1 ? 's' : ''}
+                </span>
+              )}
+              {result.agreement && (
+                <span
+                  className={`acc-chip ${result.agreement === 'unanimous' ? 'good' : result.agreement === 'single' ? 'plain' : 'warn'}`}
+                >
+                  {result.agreement === 'unanimous'
+                    ? '✓ all readings agree'
+                    : result.agreement === 'single'
+                      ? 'single reading'
+                      : '⚠ readings differ'}
+                </span>
+              )}
+              {result.reference && (
+                <span className="acc-chip plain" title="What the model measured against">
+                  📏 {String(result.reference).slice(0, 40)}
+                </span>
+              )}
+            </div>
+          )}
+
+          {shots.length > 0 && (
+            <img className="result-thumb" src={shots[0].dataUrl} alt="meal" />
+          )}
 
           <div className="macro-grid">
             <div className="macro kcal">
@@ -508,6 +604,11 @@ export default function App() {
                     onChange={(e) => editFood(i, 'name', e.target.value)}
                   />
                   <span className={`conf ${f.confidence}`}>{f.confidence}</span>
+                  {f.agreement && f.agreement !== 'single' && (
+                    <span className={`conf ${f.agreement === 'unanimous' ? 'agree' : 'mixed'}`}>
+                      {f.agreement === 'unanimous' ? '✓✓' : '✓'}
+                    </span>
+                  )}
                 </div>
                 <div className="food-nums">
                   <label>
