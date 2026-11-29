@@ -1,14 +1,32 @@
-// Dated food log. One bucket per calendar day, keyed by the user's LOCAL date
-// (not UTC) so "today" matches what the phone clock says at 11pm.
+// Dated food log, organised into diary meal slots.
+// One bucket per LOCAL calendar date (not UTC) so a 11pm entry stays on the
+// right day. Each day holds entries tagged with a meal slot.
 //
 // Shape:
-//   { "2026-11-29": [ { id, ts, items, totals, source } ], … }
-//
-// Kept in localStorage. Old days roll off after KEEP_DAYS so storage never
-// grows without bound.
+//   { "2026-11-29": [ { id, ts, items, totals, slot, shot } ], … }
 
 const KEY = 'nutriscan-log-v2'
 const KEEP_DAYS = 400
+
+export const MEALS = [
+  { id: 'breakfast', label: 'Breakfast', icon: '🌅', hint: '6am – 11am' },
+  { id: 'lunch', label: 'Lunch', icon: '☀️', hint: '11am – 4pm' },
+  { id: 'dinner', label: 'Dinner', icon: '🌙', hint: '4pm – 10pm' },
+  { id: 'snacks', label: 'Snacks', icon: '🍿', hint: 'any time' },
+]
+
+// Which slot a meal lands in, guessed from the clock.
+export function slotForNow(d = new Date()) {
+  const h = d.getHours()
+  if (h >= 4 && h < 11) return 'breakfast'
+  if (h >= 11 && h < 16) return 'lunch'
+  if (h >= 16 && h < 22) return 'dinner'
+  return 'snacks'
+}
+
+export function mealMeta(id) {
+  return MEALS.find((m) => m.id === id) || MEALS[3]
+}
 
 // Local YYYY-MM-DD — toISOString() would shift the day for non-UTC users.
 export function dayKey(d = new Date()) {
@@ -18,11 +36,21 @@ export function dayKey(d = new Date()) {
   return `${y}-${m}-${day}`
 }
 
+export function addDays(key, delta) {
+  const [y, m, d] = key.split('-').map(Number)
+  const dt = new Date(y, m - 1, d)
+  dt.setDate(dt.getDate() + delta)
+  return dayKey(dt)
+}
+
+export function isToday(key) {
+  return key === dayKey()
+}
+
 function prune(db) {
   const keys = Object.keys(db).sort()
   if (keys.length <= KEEP_DAYS) return db
-  const drop = keys.slice(0, keys.length - KEEP_DAYS)
-  for (const k of drop) delete db[k]
+  for (const k of keys.slice(0, keys.length - KEEP_DAYS)) delete db[k]
   return db
 }
 
@@ -30,12 +58,13 @@ export function loadAll() {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) {
-      // Migrate the old flat list if it's still around.
       const legacy = localStorage.getItem('nutriscan-log')
       if (legacy) {
         const list = JSON.parse(legacy)
         if (Array.isArray(list) && list.length) {
-          const migrated = { [dayKey()]: list }
+          const migrated = {
+            [dayKey()]: list.map((e) => ({ ...e, slot: e.slot || 'snacks' })),
+          }
           localStorage.setItem(KEY, JSON.stringify(migrated))
           localStorage.removeItem('nutriscan-log')
           return migrated
@@ -62,7 +91,7 @@ export function saveAll(db) {
 export function addEntry(db, entry, day = dayKey()) {
   const next = { ...db }
   const bucket = next[day] ? [...next[day]] : []
-  bucket.unshift(entry)
+  bucket.unshift({ slot: 'snacks', ...entry })
   next[day] = bucket
   saveAll(next)
   return next
@@ -72,6 +101,13 @@ export function removeEntry(db, id, day = dayKey()) {
   const next = { ...db }
   next[day] = (next[day] || []).filter((e) => e.id !== id)
   if (!next[day].length) delete next[day]
+  saveAll(next)
+  return next
+}
+
+export function moveEntry(db, id, slot, day = dayKey()) {
+  const next = { ...db }
+  next[day] = (next[day] || []).map((e) => (e.id === id ? { ...e, slot } : e))
   saveAll(next)
   return next
 }
@@ -99,7 +135,29 @@ export function totalsOf(entries) {
   )
 }
 
-// Newest-first list of days that have entries, capped for display.
+// Group a day's entries into the four slots, each with its own totals.
+export function diaryFor(db, day = dayKey()) {
+  const all = entriesFor(db, day)
+  return MEALS.map((m) => {
+    const entries = all.filter((e) => (e.slot || 'snacks') === m.id)
+    return { ...m, entries, totals: totalsOf(entries) }
+  })
+}
+
+// Share of calories coming from each macro. Uses 4/4/9 kcal per gram.
+export function macroSplit(totals) {
+  const pKcal = (totals.protein || 0) * 4
+  const cKcal = (totals.carbs || 0) * 4
+  const fKcal = (totals.fat || 0) * 9
+  const sum = pKcal + cKcal + fKcal
+  if (sum <= 0) return { protein: 0, carbs: 0, fat: 0 }
+  return {
+    protein: Math.round((pKcal / sum) * 100),
+    carbs: Math.round((cKcal / sum) * 100),
+    fat: Math.round((fKcal / sum) * 100),
+  }
+}
+
 export function history(db, limit = 60) {
   return Object.keys(db)
     .filter((k) => db[k]?.length)
@@ -109,7 +167,6 @@ export function history(db, limit = 60) {
     .map((day) => ({ day, entries: db[day], totals: totalsOf(db[day]) }))
 }
 
-// Rolling averages + streak, used by the History view header.
 export function summary(db) {
   const days = history(db, KEEP_DAYS)
   if (!days.length) {
@@ -125,7 +182,6 @@ export function summary(db) {
     if (d.totals.kcal < worst.totals.kcal) worst = d
   }
 
-  // Consecutive days ending today (or yesterday if today isn't logged yet).
   let streak = 0
   const cursor = new Date()
   if (!db[dayKey(cursor)]) cursor.setDate(cursor.getDate() - 1)

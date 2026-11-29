@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
+import Diary from './components/Diary.jsx'
 import {
+  MEALS,
   addEntry,
   clearDay,
   dayKey,
   entriesFor,
   history,
   loadAll,
+  mealMeta,
+  moveEntry,
   removeEntry,
+  slotForNow,
   summary,
   totalsOf,
 } from './lib/store.js'
@@ -28,28 +33,13 @@ function loadGoals() {
   return DEFAULT_GOALS
 }
 
-// "Today" / "Yesterday" / "Mon 24 Nov"
-function dayLabel(key) {
-  const today = dayKey()
-  const y = new Date()
-  y.setDate(y.getDate() - 1)
-  if (key === today) return 'Today'
-  if (key === dayKey(y)) return 'Yesterday'
-  const [yy, mm, dd] = key.split('-').map(Number)
-  return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
-}
-
 function exportCsv(db) {
-  const rows = [['date', 'time', 'items', 'kcal', 'protein_g', 'carbs_g', 'fat_g']]
-  const keys = Object.keys(db).sort()
-  for (const day of keys) {
+  const rows = [['date', 'meal', 'time', 'items', 'kcal', 'protein_g', 'carbs_g', 'fat_g']]
+  for (const day of Object.keys(db).sort()) {
     for (const e of db[day]) {
       rows.push([
         day,
+        mealMeta(e.slot || 'snacks').label,
         new Date(e.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         `"${String(e.items).replace(/"/g, '""')}"`,
         e.totals.kcal,
@@ -106,10 +96,12 @@ export default function App() {
   const [showGoals, setShowGoals] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [dragOver, setDragOver] = useState(false)
+  const [targetSlot, setTargetSlot] = useState(() => slotForNow())
+  const [viewDay, setViewDay] = useState(() => dayKey())
   const fileRef = useRef(null)
 
   const today = dayKey()
-  const todayEntries = useMemo(() => entriesFor(log, today), [log, today])
+  const todayEntries = useMemo(() => entriesFor(log, viewDay), [log, viewDay])
   const hist = useMemo(() => history(log, 60), [log])
   const stats = useMemo(() => summary(log), [log])
 
@@ -298,16 +290,28 @@ export default function App() {
           ts: Date.now(),
           items: result.foods.map((f) => f.name).join(', '),
           totals: result.totals,
+          slot: targetSlot,
           shot: result.shots || 0,
         },
-        today,
+        viewDay,
       ),
     )
     reset()
   }
 
-  const undo = (id) => setLog((db) => removeEntry(db, id, today))
-  const clearToday = () => setLog((db) => clearDay(db, today))
+  const undo = (id) => setLog((db) => removeEntry(db, id, viewDay))
+  const clearToday = () => setLog((db) => clearDay(db, viewDay))
+  const moveTo = (id, slot) => setLog((db) => moveEntry(db, id, slot, viewDay))
+
+  // Tapping ＋ on a diary slot sets where the next scan lands.
+  const addToSlot = (slot) => {
+    setTargetSlot(slot)
+    setResult(null)
+    setLabel(null)
+    setShots([])
+    setText('')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const downloadCsv = () => {
     const csv = exportCsv(log)
@@ -727,47 +731,43 @@ export default function App() {
 
           {result.note && <p className="note">ℹ️ {result.note}</p>}
 
+          <div className="slot-pick">
+            <span className="slot-pick-label">Add to</span>
+            <div className="slot-pick-btns">
+              {MEALS.map((m) => (
+                <button
+                  key={m.id}
+                  className={`slot-btn ${targetSlot === m.id ? 'active' : ''}`}
+                  onClick={() => setTargetSlot(m.id)}
+                >
+                  {m.icon} {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <button className="btn primary wide" onClick={addToLog}>
-            ＋ Add {result.totals.kcal} kcal to today
+            ＋ Add {result.totals.kcal} kcal to {mealMeta(targetSlot).label}
           </button>
         </section>
       )}
 
-      {todayEntries.length > 0 && (
-        <section className="log">
-          <div className="log-head">
-            <h2>
-              Today <span className="log-date">{dayLabel(today)}</span>
-            </h2>
-            <button className="btn small" onClick={clearToday}>
-              Clear
-            </button>
-          </div>
-          <ul>
-            {todayEntries.map((e) => (
-              <li key={e.id}>
-                <div>
-                  <span className="log-time">
-                    {new Date(e.ts).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                  <span className="log-items">{e.items}</span>
-                </div>
-                <div className="log-right">
-                  <strong>{e.totals.kcal} kcal</strong>
-                  <span>
-                    P {e.totals.protein} · C {e.totals.carbs} · F {e.totals.fat}
-                  </span>
-                  <button className="del" onClick={() => undo(e.id)} title="Remove">
-                    ✕
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
+      <Diary
+        db={log}
+        day={viewDay}
+        goal={goals.kcal}
+        onDayChange={setViewDay}
+        onRemove={undo}
+        onMove={moveTo}
+        onAddToSlot={addToSlot}
+      />
+
+      {todayEntries.length > 0 && viewDay === today && (
+        <div className="clear-day-wrap">
+          <button className="btn small" onClick={clearToday}>
+            Clear this day
+          </button>
+        </div>
       )}
 
       {hist.length > 0 && (
