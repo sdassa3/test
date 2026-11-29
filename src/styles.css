@@ -1516,6 +1516,301 @@ select {
   justify-content: center;
 }
 
+/* ---------- charts: circle + table ---------- */
+
+.charts {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.charts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.charts-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.charts-toggle {
+  display: flex;
+  gap: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 3px;
+}
+
+.ct {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+
+.ct.active {
+  background: #1c2a38;
+  color: var(--text);
+}
+
+/* ---------- donut ---------- */
+
+.charts-circle {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 6px;
+}
+
+.donut-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.donut {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.donut-track {
+  fill: none;
+  stroke: #16212c;
+}
+
+.donut-arc {
+  fill: none;
+  stroke-linecap: butt;
+  transition: stroke-dasharray 0.5s ease;
+}
+
+.donut-mid {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.donut-mid strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  color: var(--kcal);
+  line-height: 1;
+}
+
+.donut-mid span {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.donut-legend {
+  position: absolute;
+  bottom: -6px;
+  display: flex;
+  gap: 10px;
+  background: var(--panel);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.dl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.dl i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: block;
+}
+
+.dl-p i {
+  background: var(--protein);
+}
+.dl-c i {
+  background: var(--carbs);
+}
+.dl-f i {
+  background: var(--fat);
+}
+
+/* ---------- slot bars ---------- */
+
+.slot-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sb-row {
+  display: grid;
+  grid-template-columns: 18px 68px 1fr 38px 30px;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+}
+
+.sb-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.sb-name {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sb-track {
+  height: 6px;
+  background: #0b1218;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.sb-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #16a34a);
+  transition: width 0.4s ease;
+}
+
+.sb-fill.empty {
+  background: transparent;
+}
+
+.sb-val {
+  text-align: right;
+  color: var(--kcal);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-share {
+  text-align: right;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+/* ---------- table ---------- */
+
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 -4px;
+}
+
+.dtable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  min-width: 440px;
+}
+
+.dtable th {
+  text-align: right;
+  font-weight: 600;
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 6px 5px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.dtable th:first-child {
+  text-align: left;
+}
+
+.dtable td {
+  padding: 7px 5px;
+  border-bottom: 1px solid rgba(34, 48, 61, 0.55);
+  vertical-align: middle;
+}
+
+.dtable tbody tr.cur {
+  background: rgba(34, 197, 94, 0.07);
+}
+
+.dtable tbody tr.empty td {
+  color: #4b5a68;
+}
+
+.dt-day {
+  text-align: left;
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dt-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.dt-total {
+  color: var(--kcal);
+  font-weight: 600;
+}
+
+.dt-total.over {
+  color: #f87171;
+}
+
+.dt-pcf {
+  text-align: right;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dtable tfoot td {
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+  padding-top: 9px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dt-foot-label {
+  text-align: right;
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.charts-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
 /* ---------- footer ---------- */
 .foot {
   border-top: 1px solid var(--border);

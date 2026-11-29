@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
 import Diary from './components/Diary.jsx'
+import DiaryCharts from './components/DiaryCharts.jsx'
 import {
   MEALS,
   addEntry,
@@ -761,6 +762,8 @@ export default function App() {
         onMove={moveTo}
         onAddToSlot={addToSlot}
       />
+
+      <DiaryCharts db={log} day={viewDay} goal={goals.kcal} />
 
       {todayEntries.length > 0 && viewDay === today && (
         <div className="clear-day-wrap">
