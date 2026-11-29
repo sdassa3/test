@@ -3,6 +3,7 @@ import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
 import Diary from './components/Diary.jsx'
 import DiaryCharts from './components/DiaryCharts.jsx'
 import ContributionGrid from './components/ContributionGrid.jsx'
+import Settings from './components/Settings.jsx'
 import {
   MEALS,
   addEntry,
@@ -22,8 +23,9 @@ import {
 const round = (n) => Math.round(n)
 const one = (n) => Math.round(n * 10) / 10
 
-// Daily targets — editable in the goals panel.
+// Daily targets — editable in the settings panel.
 const DEFAULT_GOALS = { kcal: 2000, protein: 100, carbs: 250, fat: 65 }
+const DEFAULT_THRESHOLDS = { low: 0.5, mid: 0.8 }
 
 function loadGoals() {
   try {
@@ -33,6 +35,24 @@ function loadGoals() {
     /* private mode */
   }
   return DEFAULT_GOALS
+}
+
+function loadThresholds() {
+  try {
+    const raw = localStorage.getItem('nutriscan-thresholds')
+    if (raw) return { ...DEFAULT_THRESHOLDS, ...JSON.parse(raw) }
+  } catch {
+    /* private mode */
+  }
+  return DEFAULT_THRESHOLDS
+}
+
+function loadMode() {
+  try {
+    return localStorage.getItem('nutriscan-hitmode') || 'kcal'
+  } catch {
+    return 'kcal'
+  }
 }
 
 function exportCsv(db) {
@@ -95,7 +115,8 @@ export default function App() {
   const [text, setText] = useState('')
   const [log, setLog] = useState(loadAll)
   const [goals, setGoals] = useState(loadGoals)
-  const [showGoals, setShowGoals] = useState(false)
+  const [thresholds, setThresholds] = useState(loadThresholds)
+  const [hitMode, setHitMode] = useState(loadMode)
   const [showHistory, setShowHistory] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [targetSlot, setTargetSlot] = useState(() => slotForNow())
@@ -114,6 +135,22 @@ export default function App() {
       /* ignore */
     }
   }, [goals])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nutriscan-thresholds', JSON.stringify(thresholds))
+    } catch {
+      /* ignore */
+    }
+  }, [thresholds])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nutriscan-hitmode', hitMode)
+    } catch {
+      /* ignore */
+    }
+  }, [hitMode])
 
   const eaten = useMemo(() => totalsOf(todayEntries), [todayEntries])
 
@@ -336,38 +373,15 @@ export default function App() {
             <p className="tagline">Photo → calories, protein &amp; carbs</p>
           </div>
         </div>
-        <button className="icon-btn" onClick={() => setShowGoals((s) => !s)} title="Daily goals">
-          ⚙️
-        </button>
+        <Settings
+          goals={goals}
+          setGoals={setGoals}
+          mode={hitMode}
+          setMode={setHitMode}
+          thresholds={thresholds}
+          setThresholds={setThresholds}
+        />
       </header>
-
-      {showGoals && (
-        <section className="goals-panel">
-          <h3>Daily targets</h3>
-          <div className="goals-grid">
-            {[
-              ['kcal', 'Calories', 'kcal'],
-              ['protein', 'Protein', 'g'],
-              ['carbs', 'Carbs', 'g'],
-              ['fat', 'Fat', 'g'],
-            ].map(([key, name, unit]) => (
-              <label key={key}>
-                <span>
-                  {name} ({unit})
-                </span>
-                <input
-                  type="number"
-                  min="0"
-                  value={goals[key]}
-                  onChange={(e) =>
-                    setGoals((g) => ({ ...g, [key]: Math.max(0, +e.target.value || 0) }))
-                  }
-                />
-              </label>
-            ))}
-          </div>
-        </section>
-      )}
 
       <section className="rings">
         <Ring value={eaten.kcal} goal={goals.kcal} color="#f97316" label="Calories" unit="" />
@@ -756,7 +770,9 @@ export default function App() {
 
       <ContributionGrid
         db={log}
-        goal={goals.kcal}
+        targets={goals}
+        mode={hitMode}
+        thresholds={thresholds}
         activeDay={viewDay}
         onPick={(day) => setViewDay(day)}
       />

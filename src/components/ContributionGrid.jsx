@@ -4,12 +4,6 @@ import { dayKey } from '../lib/store.js'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DOW = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 
-// Parse a YYYY-MM-DD key into a local Date at midnight.
-function parseKey(key) {
-  const [y, m, d] = key.split('-').map(Number)
-  return new Date(y, m - 1, d)
-}
-
 function keyOf(date) {
   const y = date.getFullYear()
   const m = String(date.getMonth() + 1).padStart(2, '0')
@@ -17,38 +11,61 @@ function keyOf(date) {
   return `${y}-${m}-${d}`
 }
 
-// Five intensity buckets, like GitHub: no log, then quartiles of goal progress.
-function levelFor(kcal, goal) {
-  if (!kcal || kcal <= 0) return 0
-  if (goal <= 0) return 2
-  const ratio = kcal / goal
-  if (ratio < 0.5) return 1
-  if (ratio < 0.8) return 2
-  if (ratio < 1.0) return 3
-  return 4 // met or exceeded the daily target
+// Colouring modes, all configurable from the settings panel:
+//   kcal   — based on share of the calorie target
+//   protein — based on share of the protein target
+//   both   — green only when BOTH targets are met (the strict mode)
+//
+// Level 4 = target hit (bright green). Levels 1–3 ramp toward it. Level 0 = no
+// meals. "Under target" always lands below green, never on it.
+function levelFor({ kcal, protein, meals }, targets, mode, thresholds) {
+  if (!meals) return 0
+  const kcalPct = targets.kcal > 0 ? kcal / targets.kcal : 0
+  const proPct = targets.protein > 0 ? protein / targets.protein : 0
+
+  const hit =
+    mode === 'protein'
+      ? proPct >= 1
+      : mode === 'both'
+        ? kcalPct >= 1 && proPct >= 1
+        : kcalPct >= 1
+
+  if (hit) return 4
+
+  // Below target: three shades driven by the strongest of the tracked metrics.
+  const pct = mode === 'protein' ? proPct : mode === 'both' ? Math.min(kcalPct, proPct) : kcalPct
+  if (pct < thresholds.low) return 1
+  if (pct < thresholds.mid) return 2
+  return 3
 }
 
-const LEVEL_LABEL = ['no meals', 'under 50%', '50–80%', '80–100%', 'target met']
+const LEVEL_LABEL = ['no meals', 'well under', 'under', 'close to target', 'target hit ✓']
 
-export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeDay }) {
+export default function ContributionGrid({
+  db,
+  targets,
+  mode = 'kcal',
+  thresholds = { low: 0.5, mid: 0.8 },
+  weeks = 26,
+  onPick,
+  activeDay,
+}) {
   const [hover, setHover] = useState(null)
 
   const { columns, monthLabels, totals } = useMemo(() => {
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    // Start on the Sunday of the week that contains (today - weeks*7 + 1).
     const start = new Date(today)
     start.setDate(start.getDate() - (weeks * 7 - 1))
     start.setDate(start.getDate() - start.getDay())
 
     const cols = []
     const labels = []
-    let streak = 0
-    let bestStreak = 0
     let run = 0
+    let bestStreak = 0
     let logged = 0
-    let totalKcal = 0
+    let hitCount = 0
     let lastMonth = -1
 
     const cursor = new Date(start)
@@ -59,19 +76,20 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
       const key = keyOf(cursor)
       const entries = db[key] || []
       const kcal = entries.reduce((a, e) => a + (e.totals?.kcal || 0), 0)
-      const level = levelFor(kcal, goal)
+      const protein = entries.reduce((a, e) => a + (e.totals?.protein || 0), 0)
+      const meals = entries.length
 
-      if (entries.length) {
+      const level = levelFor({ kcal, protein, meals }, targets, mode, thresholds)
+
+      if (meals) {
         logged++
-        totalKcal += kcal
+        if (level === 4) hitCount++
         run++
         if (run > bestStreak) bestStreak = run
       } else if (cursor < today) {
-        // A gap before today breaks the streak (today may simply not be logged yet).
         run = 0
       }
 
-      // Month label at the first column whose Sunday starts a new month.
       const m = cursor.getMonth()
       if (m !== lastMonth && cursor.getDay() === 0) {
         labels.push({ index: weekIndex, label: MONTHS[m] })
@@ -84,10 +102,10 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
         key,
         date: new Date(cursor),
         kcal,
+        protein,
         level,
-        count: entries.length,
+        count: meals,
         isToday: key === dayKey(),
-        future: false,
       })
 
       if (cursor.getDay() === 6) {
@@ -99,9 +117,9 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
     }
     if (week.length) cols.push(week)
 
-    // Current streak counting back from today (or yesterday if today is empty).
     const cur = new Date(today)
     if (!db[keyOf(cur)]?.length) cur.setDate(cur.getDate() - 1)
+    let streak = 0
     while (db[keyOf(cur)]?.length) {
       streak++
       cur.setDate(cur.getDate() - 1)
@@ -110,22 +128,31 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
     return {
       columns: cols,
       monthLabels: labels,
-      totals: { logged, totalKcal, streak, bestStreak },
+      totals: { logged, hitCount, streak, bestStreak },
     }
-  }, [db, goal, weeks])
+  }, [db, targets, mode, thresholds, weeks])
 
   const active = hover
   const d = active?.date
   const dateStr = d
-    ? d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+    ? d.toLocaleDateString(undefined, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
     : ''
+
+  const kcalPct = active && targets.kcal > 0 ? Math.round((active.kcal / targets.kcal) * 100) : 0
+  const proPct =
+    active && targets.protein > 0 ? Math.round((active.protein / targets.protein) * 100) : 0
 
   return (
     <section className="contrib">
       <div className="contrib-head">
         <h2>Activity</h2>
         <span className="contrib-sub">
-          {totals.logged} day{totals.logged === 1 ? '' : 's'} logged · {totals.streak} streak
+          {totals.hitCount} target hit{totals.hitCount === 1 ? '' : 's'} · {totals.streak} streak
         </span>
       </div>
 
@@ -165,7 +192,7 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
                         onFocus={() => setHover(cell)}
                         onBlur={() => setHover(null)}
                         onClick={() => onPick?.(cell.key)}
-                        aria-label={`${cell.key}: ${cell.kcal} kcal`}
+                        aria-label={`${cell.key}: ${cell.kcal} kcal, ${cell.protein}g protein`}
                         title={`${cell.key} — ${cell.kcal} kcal`}
                       />
                     )
@@ -181,9 +208,13 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
         <div className="contrib-readout">
           {active ? (
             <>
-              <strong>{active.kcal > 0 ? `${active.kcal} kcal` : 'no meals'}</strong>
+              <strong className={active.level === 4 ? 'hit' : ''}>
+                {active.kcal > 0 ? `${active.kcal} kcal` : 'no meals'}
+                {active.protein > 0 ? ` · ${Math.round(active.protein)}g P` : ''}
+              </strong>
               <span>
                 {dateStr} · {LEVEL_LABEL[active.level]}
+                {active.count > 0 && ` · ${kcalPct}% kcal / ${proPct}% protein`}
               </span>
             </>
           ) : (
@@ -191,12 +222,12 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
           )}
         </div>
 
-        <div className="contrib-scale" title="Intensity is the share of your daily goal">
-          <span>less</span>
+        <div className="contrib-scale" title="Green means the target was hit">
+          <span>miss</span>
           {[0, 1, 2, 3, 4].map((l) => (
             <i key={l} className={`cell l${l}`} />
           ))}
-          <span>more</span>
+          <span>hit</span>
         </div>
       </div>
 
@@ -214,8 +245,8 @@ export default function ContributionGrid({ db, goal, weeks = 26, onPick, activeD
           <span>days logged</span>
         </div>
         <div>
-          <strong>{Math.round((totals.logged / (weeks * 7)) * 100)}%</strong>
-          <span>consistency</span>
+          <strong className="hit-stat">{totals.hitCount}</strong>
+          <span>target hits</span>
         </div>
       </div>
     </section>
