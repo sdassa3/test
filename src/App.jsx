@@ -22,6 +22,7 @@ import { macroSplit } from './lib/store.js'
 import ContributionGrid from './components/ContributionGrid.jsx'
 import Settings from './components/Settings.jsx'
 import DiaryCharts from './components/DiaryCharts.jsx'
+import { shortcutTarget, useInstallPrompt } from './lib/pwa.js'
 
 const DEFAULT_GOALS = { kcal: 2000, protein: 100, carbs: 250, fat: 65 }
 const DEFAULT_THRESHOLDS = { low: 0.5, mid: 0.8 }
@@ -66,7 +67,8 @@ function exportCsv(db) {
 }
 
 export default function App() {
-  const [view, setView] = useState('diary') // diary | add | progress | settings
+  const [view, setView] = useState(() => shortcutTarget() || 'diary') // diary | add | progress | settings
+  const { canInstall, promptInstall } = useInstallPrompt()
   const [db, setDb] = useState(loadAll)
   const [viewDay, setViewDay] = useState(() => dayKey())
   const [goals, setGoals] = useState(() => readLS('nutriscan-goals', DEFAULT_GOALS))
@@ -685,6 +687,26 @@ export default function App() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <section className="hist-block">
+        <div className="hb-head"><h2>App</h2></div>
+        {canInstall ? (
+          <>
+            <p className="install-copy">
+              Install NutriScan on this device — it opens full-screen, works offline, and keeps
+              your diary on your phone.
+            </p>
+            <button className="btn primary wide" onClick={promptInstall}>
+              ⬇ Install app
+            </button>
+          </>
+        ) : (
+          <p className="install-copy">
+            Add to your home screen from the browser menu — Chrome: ⋮ → “Add to Home screen”.
+            iPhone: Share → “Add to Home Screen”.
+          </p>
         )}
       </section>
 

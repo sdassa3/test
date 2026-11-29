@@ -1010,6 +1010,13 @@ select {
   color: #f87171;
 }
 
+.install-copy {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dim);
+  line-height: 1.6;
+}
+
 /* ---------- dropzone / shots ---------- */
 
 .dropzone {
