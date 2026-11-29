@@ -1,360 +1,223 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  compressImageFile,
-  isCompressibleImage,
-  isSvg,
-  minifySvg,
-} from './lib/imageCompress.js'
-import { canCompressFile, zipBlobs, zipFileToBlob } from './lib/fileCompress.js'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Player from './components/Player.jsx'
+import { CHANNELS, GROUPS, RADIO, byId, live, official } from './lib/channels.js'
 
-const fmtBytes = (b) => {
-  if (b < 1024) return `${b} B`
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`
-  return `${(b / (1024 * 1024)).toFixed(2)} MB`
-}
-
-const savedPct = (before, after) =>
-  before > 0 ? Math.max(0, Math.round((1 - after / before) * 100)) : 0
-
-function triggerDownload(blob, name) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 5000)
+function ChannelLogo({ ch, size = 44 }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <span
+      className="ch-logo"
+      style={{
+        width: size,
+        height: size,
+        background: failed ? ch.color : 'transparent',
+        fontSize: size * 0.28,
+      }}
+    >
+      {failed ? (
+        <span className="ch-logo-text">{ch.logoText}</span>
+      ) : (
+        <img src={ch.logo} alt={ch.name} onError={() => setFailed(true)} />
+      )}
+    </span>
+  )
 }
 
 export default function App() {
-  const [mode, setMode] = useState('image') // 'image' | 'file'
-  const [imgMode, setImgMode] = useState('quality') // 'quality' | 'target'
-  const [quality, setQuality] = useState(75)
-  const [targetKB, setTargetKB] = useState(200)
-  const [format, setFormat] = useState('auto')
-  const [maxWidth, setMaxWidth] = useState(0)
-  const [results, setResults] = useState([])
-  const [busy, setBusy] = useState(false)
-  const [zipping, setZipping] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
-  const inputRef = useRef(null)
-  const uidRef = useRef(1)
-  const settingsRef = useRef({})
+  const [activeId, setActiveId] = useState(null)
+  const [query, setQuery] = useState('')
+  const [radioId, setRadioId] = useState(null)
+  const audioRef = useRef(null)
+  const active = activeId ? byId(activeId) : null
 
-  settingsRef.current = { mode, imgMode, quality, targetKB, format, maxWidth }
+  // Filter channels by search (name, full name, tagline).
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return CHANNELS
+    return CHANNELS.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.full.toLowerCase().includes(q) ||
+        c.tagline.toLowerCase().includes(q) ||
+        String(c.number).includes(q),
+    )
+  }, [query])
 
-  const processFiles = useCallback(async (fileList) => {
-    const files = [...fileList]
-    if (!files.length) return
-    setBusy(true)
-    for (const f of files) {
-      const s = settingsRef.current
-      const id = uidRef.current++
-      setResults((r) => [
-        ...r,
-        { id, name: f.name, before: f.size, after: 0, status: 'working', blob: null },
-      ])
-      try {
-        let out
-        if (s.mode === 'image') {
-          if (isSvg(f)) {
-            out = await minifySvg(f)
-          } else if (isCompressibleImage(f)) {
-            out = await compressImageFile(f, {
-              mode: s.imgMode,
-              quality: s.quality,
-              targetKB: s.targetKB,
-              format: s.format,
-              maxWidth: s.maxWidth,
-            })
-          } else {
-            throw new Error('Not an image — switch to the "Any file" tab to ZIP it')
-          }
-        } else {
-          if (!canCompressFile(f)) {
-            throw new Error('Too large for in-browser compression (max 500 MB)')
-          }
-          const blob = await zipFileToBlob(f)
-          const base = f.name.replace(/\.[^.]+$/, '') || 'file'
-          out = { blob, name: `${base}.zip` }
-        }
-        setResults((r) =>
-          r.map((it) =>
-            it.id === id
-              ? {
-                  ...it,
-                  status: 'done',
-                  after: out.blob.size,
-                  blob: out.blob,
-                  outName: out.name,
-                  url: URL.createObjectURL(out.blob),
-                  dims: out.width ? `${out.width}×${out.height}` : null,
-                }
-              : it,
-          ),
-        )
-      } catch (e) {
-        setResults((r) =>
-          r.map((it) =>
-            it.id === id
-              ? { ...it, status: 'error', error: e?.message || String(e) }
-              : it,
-          ),
-        )
-      }
-    }
-    setBusy(false)
-  }, [])
-
-  // Drag & drop anywhere on the page.
-  useEffect(() => {
-    const over = (e) => {
-      e.preventDefault()
-      setDragOver(true)
-    }
-    const leave = (e) => {
-      if (e.relatedTarget === null) setDragOver(false)
-    }
-    const drop = (e) => {
-      e.preventDefault()
-      setDragOver(false)
-      if (e.dataTransfer?.files?.length) processFiles(e.dataTransfer.files)
-    }
-    window.addEventListener('dragover', over)
-    window.addEventListener('dragleave', leave)
-    window.addEventListener('drop', drop)
-    return () => {
-      window.removeEventListener('dragover', over)
-      window.removeEventListener('dragleave', leave)
-      window.removeEventListener('drop', drop)
-    }
-  }, [processFiles])
-
-  const clearAll = () => {
-    results.forEach((r) => r.url && URL.revokeObjectURL(r.url))
-    setResults([])
-  }
-
-  const doneItems = results.filter((r) => r.status === 'done' && r.blob)
-  const totals = doneItems.reduce(
-    (acc, r) => ({ before: acc.before + r.before, after: acc.after + r.after }),
-    { before: 0, after: 0 },
+  const grouped = useMemo(
+    () =>
+      GROUPS.filter((g) => g.id !== 'radio')
+        .map((g) => ({ ...g, items: filtered.filter((c) => c.group === g.id) }))
+        .filter((g) => g.items.length),
+    [filtered],
   )
 
-  const downloadAll = async () => {
-    if (!doneItems.length || zipping) return
-    setZipping(true)
-    try {
-      const blob = await zipBlobs(doneItems.map((r) => ({ name: r.outName, blob: r.blob })))
-      triggerDownload(blob, 'compressed-files.zip')
-    } catch {
-      /* ignore */
-    } finally {
-      setZipping(false)
+  // Deep link support: #tv1 opens TV1 directly.
+  useEffect(() => {
+    const hash = window.location.hash.replace('#', '')
+    if (hash && byId(hash)) setActiveId(hash)
+  }, [])
+
+  const tune = useCallback((ch) => {
+    setActiveId(ch.id)
+    window.history.replaceState(null, '', `#${ch.id}`)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [])
+
+  const toggleRadio = (r) => {
+    const audio = audioRef.current
+    if (!audio) return
+    if (radioId === r.id) {
+      audio.pause()
+      setRadioId(null)
+      return
     }
+    audio.src = r.url
+    audio.play().catch(() => setRadioId(null))
+    setRadioId(r.id)
   }
 
   return (
-    <div className="app">
-      <header className="topbar">
+    <div className="app tv-app">
+      <header className="tv-top">
         <div className="brand">
-          <span className="brand-icon">⚡</span>
+          <span className="brand-icon">📺</span>
           <div>
-            <h1>TinyPress</h1>
-            <p className="tagline">Shrink images &amp; files — right in your browser</p>
+            <h1>TV Malaysia</h1>
+            <p className="tagline">Siaran langsung — percuma, tanpa daftar</p>
           </div>
         </div>
-        <div className="mode-tabs" role="tablist">
-          <button
-            className={`tab ${mode === 'image' ? 'active' : ''}`}
-            onClick={() => setMode('image')}
-          >
-            🖼 Images
-          </button>
-          <button
-            className={`tab ${mode === 'file' ? 'active' : ''}`}
-            onClick={() => setMode('file')}
-          >
-            📦 Any file
-          </button>
+        <div className="tv-stats">
+          <span>{live.length} live</span>
+          <span>·</span>
+          <span>{CHANNELS.length} saluran</span>
         </div>
       </header>
 
-      {mode === 'image' && (
-        <section className="settings">
-          <div className="seg">
-            <button
-              className={`seg-btn ${imgMode === 'quality' ? 'active' : ''}`}
-              onClick={() => setImgMode('quality')}
-            >
-              Quality %
-            </button>
-            <button
-              className={`seg-btn ${imgMode === 'target' ? 'active' : ''}`}
-              onClick={() => setImgMode('target')}
-            >
-              Target size
+      {active && (
+        <section className="now-playing">
+          <div className="np-head">
+            <div className="np-info">
+              <ChannelLogo ch={active} size={48} />
+              <div>
+                <h2>
+                  {active.name} <span className="np-num">CH {active.number}</span>
+                </h2>
+                <p className="np-sub">{active.desc}</p>
+              </div>
+            </div>
+            <button className="btn" onClick={() => setActiveId(null)}>
+              ✕ Tutup
             </button>
           </div>
 
-          {imgMode === 'quality' ? (
-            <div className="field slider-field">
-              <label>
-                Quality <strong>{quality}%</strong>
-              </label>
-              <input
-                type="range"
-                min="5"
-                max="100"
-                value={quality}
-                style={{ '--fill': `${((quality - 5) / 95) * 100}%` }}
-                onChange={(e) => setQuality(+e.target.value)}
-              />
-            </div>
+          {active.stream ? (
+            <Player key={active.id} channel={active} onError={() => {}} />
           ) : (
-            <div className="field">
-              <label>Target size per image</label>
-              <div className="target-input">
-                <input
-                  type="number"
-                  min="10"
-                  max="20000"
-                  value={targetKB}
-                  onChange={(e) => setTargetKB(Math.max(10, +e.target.value || 10))}
-                />
-                <span>KB</span>
+            <div className="official-card">
+              <div className="oc-icon">🔒</div>
+              <div>
+                <h3>{active.name} disiarkan oleh {active.officialName}</h3>
+                <p>
+                  Penyiarnya mengehadkan siaran ini kepada pemain rasmi mereka sahaja. Tonton
+                  secara sah di laman rasmi:
+                </p>
+                <a
+                  className="btn primary"
+                  href={active.official}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  ▶ Buka {active.officialName} ↗
+                </a>
               </div>
             </div>
           )}
-
-          <div className="field">
-            <label>Format</label>
-            <select value={format} onChange={(e) => setFormat(e.target.value)}>
-              <option value="auto">Auto (recommended)</option>
-              <option value="image/jpeg">JPEG</option>
-              <option value="image/webp">WebP</option>
-              <option value="image/png">PNG</option>
-            </select>
-          </div>
-
-          <div className="field">
-            <label>Max width</label>
-            <select value={maxWidth} onChange={(e) => setMaxWidth(+e.target.value)}>
-              <option value={0}>Original</option>
-              <option value={3840}>4K · 3840px</option>
-              <option value={1920}>Full HD · 1920px</option>
-              <option value={1080}>1080px</option>
-              <option value={800}>800px</option>
-            </select>
-          </div>
         </section>
       )}
 
-      {mode === 'file' && (
-        <section className="settings file-note">
-          <p>
-            📦 Any file type — documents, videos, archives… — gets packed into a{' '}
-            <strong>maximum-compression ZIP</strong>. Already-compressed files (ZIP, MP4,
-            JPG…) shrink little or not at all.
-          </p>
-        </section>
-      )}
-
-      <section
-        className={`dropzone ${dragOver ? 'over' : ''} ${results.length ? 'compact' : ''}`}
-        onClick={() => inputRef.current?.click()}
-      >
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          hidden
-          accept={mode === 'image' ? 'image/*' : undefined}
-          onChange={(e) => {
-            if (e.target.files?.length) processFiles(e.target.files)
-            e.target.value = ''
-          }}
-        />
-        <div className="dz-icon">{dragOver ? '📥' : mode === 'image' ? '🖼' : '📦'}</div>
-        <p className="dz-main">
-          {dragOver ? 'Drop to compress!' : 'Drop files here — or tap to choose'}
-        </p>
-        <p className="dz-sub">
-          {mode === 'image'
-            ? 'JPG · PNG · WebP · GIF · BMP · SVG — multiple files OK'
-            : 'Any type, up to 500 MB per file'}
-        </p>
-      </section>
-
-      {dragOver && <div className="drop-overlay">📥 Drop to compress</div>}
-
-      {(busy || results.length > 0) && (
-        <section className="results">
-          <div className="results-head">
-            <h2>
-              Results
-              {totals.before > 0 && (
-                <span className="total-saved">
-                  {' '}
-                  · {fmtBytes(totals.before)} → {fmtBytes(totals.after)} (
-                  {savedPct(totals.before, totals.after)}% smaller)
-                </span>
-              )}
-            </h2>
-            <div className="results-actions">
-              {doneItems.length > 1 && (
-                <button className="btn primary" onClick={downloadAll} disabled={zipping}>
-                  {zipping ? 'Zipping…' : `⬇ Download all (${doneItems.length})`}
-                </button>
-              )}
-              <button className="btn" onClick={clearAll} disabled={busy}>
-                Clear
-              </button>
-            </div>
+      {!active && (
+        <>
+          <div className="search-wrap">
+            <input
+              type="search"
+              placeholder="🔍 Cari saluran… (TV1, TV3, Okey)"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </div>
 
-          <ul className="file-list">
-            {results.map((r) => (
-              <li key={r.id} className={`file-row ${r.status}`}>
-                <div className="file-info">
-                  <span className="file-name" title={r.name}>
-                    {r.name}
-                  </span>
-                  <span className="file-meta">
-                    {r.status === 'working' && '⏳ Compressing…'}
-                    {r.status === 'error' && <span className="err">{r.error}</span>}
-                    {r.status === 'done' && (
-                      <>
-                        {fmtBytes(r.before)} → <strong>{fmtBytes(r.after)}</strong>
-                        {r.dims && <span className="dims"> · {r.dims}</span>}
-                        {savedPct(r.before, r.after) > 0 ? (
-                          <span className="saved"> −{savedPct(r.before, r.after)}%</span>
-                        ) : (
-                          <span className="nosave"> (already optimal)</span>
-                        )}
-                      </>
-                    )}
-                  </span>
-                </div>
-                {r.status === 'done' && (
+          <button className="hero-play" onClick={() => tune(byId('tv1'))}>
+            <span className="hp-icon">▶</span>
+            <span>
+              <strong>Tonton TV1 Live</strong>
+              <em>Saluran perdana negara</em>
+            </span>
+          </button>
+
+          {grouped.map((g) => (
+            <section key={g.id} className="group">
+              <div className="group-head">
+                <h2>{g.label}</h2>
+                <span className="group-blurb">{g.blurb}</span>
+              </div>
+              <div className="ch-grid">
+                {g.items.map((ch) => (
                   <button
-                    className="btn small primary"
-                    onClick={() => triggerDownload(r.blob, r.outName)}
+                    key={ch.id}
+                    className={`ch-card ${ch.stream ? 'playable' : 'external'}`}
+                    onClick={() => tune(ch)}
                   >
-                    ⬇ Save
+                    <ChannelLogo ch={ch} />
+                    <div className="ch-meta">
+                      <span className="ch-name">{ch.name}</span>
+                      <span className="ch-tag">{ch.tagline}</span>
+                    </div>
+                    <span className="ch-badge">
+                      {ch.stream ? (ch.id === activeId ? '▶' : 'LIVE') : '↗'}
+                    </span>
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                ))}
+              </div>
+            </section>
+          ))}
 
-      <footer className="foot">
-        <p>
-          🔒 100% private — files are compressed on your device and never uploaded.
-          Free forever.
-        </p>
-      </footer>
+          {filtered.length === 0 && (
+            <p className="no-result">Tiada saluran sepadan dengan "{query}".</p>
+          )}
+
+          <section className="group">
+            <div className="group-head">
+              <h2>📻 Radio RTM</h2>
+              <span className="group-blurb">Dengar langsung</span>
+            </div>
+            <div className="radio-grid">
+              {RADIO.map((r) => (
+                <button
+                  key={r.id}
+                  className={`radio-card ${radioId === r.id ? 'on' : ''}`}
+                  onClick={() => toggleRadio(r)}
+                >
+                  <span className="radio-dot" style={{ background: r.color }} />
+                  <span className="radio-name">{r.name}</span>
+                  <span className="radio-state">{radioId === r.id ? '⏸' : '▶'}</span>
+                </button>
+              ))}
+            </div>
+            <audio ref={audioRef} preload="none" onEnded={() => setRadioId(null)} />
+          </section>
+
+          <footer className="foot">
+            <p>
+              📡 Siaran RTM dipancarkan terus dari pelayan rasmi RTM (CloudFront). Saluran Media
+              Prima hanya boleh ditonton melalui pemain rasmi mereka — tiada siaran semula di sini.
+            </p>
+            <p className="foot-sub">
+              Semua tanda dagangan milik penyiar masing-masing. Kami tidak menyimpan atau mengehos
+              semula sebarang kandungan.
+            </p>
+          </footer>
+        </>
+      )}
     </div>
   )
 }

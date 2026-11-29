@@ -1,0 +1,3 @@
+# Local dev secrets — loaded by wrangler dev. Never commit the real key.
+# Create it here, or run: npx wrangler secret put SEEDANCE_API_KEY
+SEEDANCE_API_KEY=

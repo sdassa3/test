@@ -1,13 +1,13 @@
 {
-  "name": "TinyPress — Compress Images & Files",
-  "short_name": "TinyPress",
-  "description": "Compress images and any file to a smaller size — free, private, in your browser.",
+  "name": "TV Malaysia — Siaran Langsung",
+  "short_name": "TV Malaysia",
+  "description": "Siaran langsung TV1, TV2, TV3, TV Okey, Berita RTM, TV6 dan radio RTM.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0a0e1a",
-  "theme_color": "#0a0e1a",
+  "background_color": "#070a12",
+  "theme_color": "#070a12",
   "icons": [
     {
       "src": "/icons/icon-192.png",
