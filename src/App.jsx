@@ -6,6 +6,7 @@ import {
   minifySvg,
 } from './lib/imageCompress.js'
 import { canCompressFile, zipBlobs, zipFileToBlob } from './lib/fileCompress.js'
+import VideoGen from './components/VideoGen.jsx'
 
 const fmtBytes = (b) => {
   if (b < 1024) return `${b} B`
@@ -26,7 +27,7 @@ function triggerDownload(blob, name) {
 }
 
 export default function App() {
-  const [mode, setMode] = useState('image') // 'image' | 'file'
+  const [mode, setMode] = useState('image') // 'image' | 'file' | 'video'
   const [imgMode, setImgMode] = useState('quality') // 'quality' | 'target'
   const [quality, setQuality] = useState(75)
   const [targetKB, setTargetKB] = useState(200)
@@ -176,6 +177,12 @@ export default function App() {
           >
             📦 Any file
           </button>
+          <button
+            className={`tab ${mode === 'video' ? 'active' : ''}`}
+            onClick={() => setMode('video')}
+          >
+            🎬 AI Video
+          </button>
         </div>
       </header>
 
@@ -259,35 +266,37 @@ export default function App() {
         </section>
       )}
 
-      <section
-        className={`dropzone ${dragOver ? 'over' : ''} ${results.length ? 'compact' : ''}`}
-        onClick={() => inputRef.current?.click()}
-      >
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          hidden
-          accept={mode === 'image' ? 'image/*' : undefined}
-          onChange={(e) => {
-            if (e.target.files?.length) processFiles(e.target.files)
-            e.target.value = ''
-          }}
-        />
-        <div className="dz-icon">{dragOver ? '📥' : mode === 'image' ? '🖼' : '📦'}</div>
-        <p className="dz-main">
-          {dragOver ? 'Drop to compress!' : 'Drop files here — or tap to choose'}
-        </p>
-        <p className="dz-sub">
-          {mode === 'image'
-            ? 'JPG · PNG · WebP · GIF · BMP · SVG — multiple files OK'
-            : 'Any type, up to 500 MB per file'}
-        </p>
-      </section>
+      {mode !== 'video' && (
+        <section
+          className={`dropzone ${dragOver ? 'over' : ''} ${results.length ? 'compact' : ''}`}
+          onClick={() => inputRef.current?.click()}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            hidden
+            accept={mode === 'image' ? 'image/*' : undefined}
+            onChange={(e) => {
+              if (e.target.files?.length) processFiles(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <div className="dz-icon">{dragOver ? '📥' : mode === 'image' ? '🖼' : '📦'}</div>
+          <p className="dz-main">
+            {dragOver ? 'Drop to compress!' : 'Drop files here — or tap to choose'}
+          </p>
+          <p className="dz-sub">
+            {mode === 'image'
+              ? 'JPG · PNG · WebP · GIF · BMP · SVG — multiple files OK'
+              : 'Any type, up to 500 MB per file'}
+          </p>
+        </section>
+      )}
 
       {dragOver && <div className="drop-overlay">📥 Drop to compress</div>}
 
-      {(busy || results.length > 0) && (
+      {mode !== 'video' && (busy || results.length > 0) && (
         <section className="results">
           <div className="results-head">
             <h2>
@@ -348,6 +357,8 @@ export default function App() {
           </ul>
         </section>
       )}
+
+      {mode === 'video' && <VideoGen />}
 
       <footer className="foot">
         <p>
