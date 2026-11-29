@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
-import Diary from './components/Diary.jsx'
-import DiaryCharts from './components/DiaryCharts.jsx'
-import ContributionGrid from './components/ContributionGrid.jsx'
-import Settings from './components/Settings.jsx'
+import { loadCustomFoods, saveCustomFoods, searchFoods, toTotals } from './lib/foods.js'
+import { prepareImage, scanPhotos, scanText } from './lib/api.js'
 import {
   MEALS,
+  addDays,
   addEntry,
   clearDay,
   dayKey,
-  entriesFor,
+  diaryFor,
   history,
+  isToday,
   loadAll,
   mealMeta,
   moveEntry,
@@ -19,40 +18,32 @@ import {
   summary,
   totalsOf,
 } from './lib/store.js'
+import { macroSplit } from './lib/store.js'
+import ContributionGrid from './components/ContributionGrid.jsx'
+import Settings from './components/Settings.jsx'
+import DiaryCharts from './components/DiaryCharts.jsx'
 
-const round = (n) => Math.round(n)
-const one = (n) => Math.round(n * 10) / 10
-
-// Daily targets — editable in the settings panel.
 const DEFAULT_GOALS = { kcal: 2000, protein: 100, carbs: 250, fat: 65 }
 const DEFAULT_THRESHOLDS = { low: 0.5, mid: 0.8 }
 
-function loadGoals() {
+function readLS(key, fallback) {
   try {
-    const raw = localStorage.getItem('nutriscan-goals')
-    if (raw) return { ...DEFAULT_GOALS, ...JSON.parse(raw) }
+    const raw = localStorage.getItem(key)
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback
   } catch {
-    /* private mode */
+    return fallback
   }
-  return DEFAULT_GOALS
 }
 
-function loadThresholds() {
-  try {
-    const raw = localStorage.getItem('nutriscan-thresholds')
-    if (raw) return { ...DEFAULT_THRESHOLDS, ...JSON.parse(raw) }
-  } catch {
-    /* private mode */
-  }
-  return DEFAULT_THRESHOLDS
-}
-
-function loadMode() {
-  try {
-    return localStorage.getItem('nutriscan-hitmode') || 'kcal'
-  } catch {
-    return 'kcal'
-  }
+function dayLabel(key) {
+  if (key === dayKey()) return 'Today'
+  if (key === addDays(dayKey(), -1)) return 'Yesterday'
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  })
 }
 
 function exportCsv(db) {
@@ -74,813 +65,674 @@ function exportCsv(db) {
   return rows.map((r) => r.join(',')).join('\n')
 }
 
-function Ring({ value, goal, color, label, unit }) {
-  const pct = goal > 0 ? Math.min(1, value / goal) : 0
-  const R = 34
-  const C = 2 * Math.PI * R
-  return (
-    <div className="ring-wrap">
-      <svg viewBox="0 0 80 80" className="ring">
-        <circle cx="40" cy="40" r={R} className="ring-track" />
-        <circle
-          cx="40"
-          cy="40"
-          r={R}
-          className="ring-fill"
-          stroke={color}
-          strokeDasharray={C}
-          strokeDashoffset={C * (1 - pct)}
-        />
-      </svg>
-      <div className="ring-mid">
-        <strong>{round(value)}</strong>
-        <span>
-          / {goal}
-          {unit}
-        </span>
-      </div>
-      <p className="ring-label">{label}</p>
-    </div>
-  )
-}
-
 export default function App() {
-  const [tab, setTab] = useState('photo') // photo | text | label
-  const [shots, setShots] = useState([]) // { id, dataUrl }
-  const [busy, setBusy] = useState(false)
-  const [stage, setStage] = useState('') // scanning | reconciling
-  const [error, setError] = useState(null)
-  const [result, setResult] = useState(null)
-  const [label, setLabel] = useState(null)
-  const [text, setText] = useState('')
-  const [log, setLog] = useState(loadAll)
-  const [goals, setGoals] = useState(loadGoals)
-  const [thresholds, setThresholds] = useState(loadThresholds)
-  const [hitMode, setHitMode] = useState(loadMode)
-  const [showHistory, setShowHistory] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
-  const [targetSlot, setTargetSlot] = useState(() => slotForNow())
+  const [view, setView] = useState('diary') // diary | add | progress | settings
+  const [db, setDb] = useState(loadAll)
   const [viewDay, setViewDay] = useState(() => dayKey())
-  const fileRef = useRef(null)
+  const [goals, setGoals] = useState(() => readLS('nutriscan-goals', DEFAULT_GOALS))
+  const [thresholds, setThresholds] = useState(() =>
+    readLS('nutriscan-thresholds', DEFAULT_THRESHOLDS),
+  )
+  const [hitMode, setHitMode] = useState(() => {
+    try {
+      return localStorage.getItem('nutriscan-hitmode') || 'kcal'
+    } catch {
+      return 'kcal'
+    }
+  })
+  const [customFoods, setCustomFoods] = useState(loadCustomFoods)
 
-  const today = dayKey()
-  const todayEntries = useMemo(() => entriesFor(log, viewDay), [log, viewDay])
-  const hist = useMemo(() => history(log, 60), [log])
-  const stats = useMemo(() => summary(log), [log])
+  // add-food flow
+  const [addTab, setAddTab] = useState('search') // search | scan | quick
+  const [query, setQuery] = useState('')
+  const [picked, setPicked] = useState(null) // food being portioned
+  const [grams, setGrams] = useState(100)
+  const [targetSlot, setTargetSlot] = useState(() => slotForNow())
+  const [shots, setShots] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [scanResult, setScanResult] = useState(null)
+  const [quickText, setQuickText] = useState('')
+  const [error, setError] = useState(null)
+  const [movingId, setMovingId] = useState(null)
+  const fileRef = useRef(null)
 
   useEffect(() => {
     try {
       localStorage.setItem('nutriscan-goals', JSON.stringify(goals))
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   }, [goals])
-
   useEffect(() => {
     try {
       localStorage.setItem('nutriscan-thresholds', JSON.stringify(thresholds))
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   }, [thresholds])
-
   useEffect(() => {
     try {
       localStorage.setItem('nutriscan-hitmode', hitMode)
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   }, [hitMode])
 
-  const eaten = useMemo(() => totalsOf(todayEntries), [todayEntries])
+  const entries = useMemo(() => db[viewDay] || [], [db, viewDay])
+  const slots = useMemo(() => diaryFor(db, viewDay), [db, viewDay])
+  const totals = useMemo(() => totalsOf(entries), [entries])
+  const stats = useMemo(() => summary(db), [db])
+  const hist = useMemo(() => history(db, 60), [db])
+  const split = useMemo(() => macroSplit(totals), [totals])
+  const results = useMemo(() => searchFoods(query, customFoods), [query, customFoods])
 
-  const reset = () => {
-    setResult(null)
-    setLabel(null)
-    setError(null)
+  const remaining = goals.kcal - totals.kcal
+
+  const commit = (entry) => setDb((d) => addEntry(d, entry, viewDay))
+  const remove = (id) => setDb((d) => removeEntry(d, id, viewDay))
+  const move = (id, slot) => setDb((d) => moveEntry(d, id, slot, viewDay))
+
+  // ---------- add flow ----------
+
+  const openAdd = (slot) => {
+    setTargetSlot(slot || slotForNow())
+    setView('add')
+    setAddTab('search')
+    setQuery('')
+    setPicked(null)
+    setScanResult(null)
     setShots([])
-    setText('')
-    setStage('')
+    setQuickText('')
+    setError(null)
   }
 
-  // Each added photo is prepared and appended; scanning runs once ≥1 shot exists
-  // and the user presses Scan (multiple shots trigger the consensus pass).
-  const addShot = useCallback(async (file) => {
-    if (!file) return
-    if (!file.type.startsWith('image/')) {
+  const pickFood = (food) => {
+    setPicked(food)
+    setGrams(food.serving || 100)
+  }
+
+  const addPicked = () => {
+    if (!picked) return
+    const t = toTotals(picked, grams)
+    commit({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ts: Date.now(),
+      items: `${picked.name} (${grams}g)`,
+      totals: t,
+      slot: targetSlot,
+      shot: 0,
+    })
+    backToDiary()
+  }
+
+  const addScanned = () => {
+    if (!scanResult?.foods?.length) return
+    commit({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ts: Date.now(),
+      items: scanResult.foods.map((f) => f.name).join(', '),
+      totals: scanResult.totals,
+      slot: targetSlot,
+      shot: scanResult.shots || 0,
+    })
+    backToDiary()
+  }
+
+  const runScan = useCallback(async () => {
+    if (!shots.length) return
+    setBusy(true)
+    setError(null)
+    try {
+      const data = await scanPhotos(shots.map((s) => s.dataUrl))
+      setScanResult(data)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }, [shots])
+
+  const runQuick = async () => {
+    if (!quickText.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      const data = await scanText(quickText.trim())
+      setScanResult(data)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const addShot = async (file) => {
+    if (!file?.type.startsWith('image/')) {
       setError('That is not an image file')
       return
     }
-    setError(null)
     try {
       const dataUrl = await prepareImage(file, 1280, 0.85)
       setShots((s) => (s.length >= 3 ? s : [...s, { id: Date.now() + Math.random(), dataUrl }]))
     } catch (e) {
       setError(e.message)
     }
-  }, [])
-
-  const runScan = useCallback(async () => {
-    if (!shots.length) return
-    setBusy(true)
-    setError(null)
-    setResult(null)
-    setStage('scanning')
-    try {
-      // Give the UI a beat to paint the "reconciling" stage on multi-shot runs.
-      if (shots.length > 1) setTimeout(() => setStage('reconciling'), 4200)
-      const data = await scanPhotos(shots.map((s) => s.dataUrl))
-      setResult(data)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-      setStage('')
-    }
-  }, [shots])
-
-  const runLabel = useCallback(async (file) => {
-    setBusy(true)
-    setError(null)
-    setLabel(null)
-    setStage('scanning')
-    try {
-      const dataUrl = await prepareImage(file, 1600, 0.9)
-      setShots([{ id: Date.now(), dataUrl }])
-      const data = await scanLabel(dataUrl)
-      setLabel(data)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-      setStage('')
-    }
-  }, [])
-
-  const handleFile = (file) => {
-    if (!file) return
-    if (tab === 'label') runLabel(file)
-    else addShot(file)
   }
 
-  // Drag & drop anywhere on the page, except while typing.
-  useEffect(() => {
-    const over = (e) => {
-      e.preventDefault()
-      setDragOver(true)
-    }
-    const leave = (e) => {
-      if (e.relatedTarget === null) setDragOver(false)
-    }
-    const drop = (e) => {
-      e.preventDefault()
-      setDragOver(false)
-      const f = e.dataTransfer?.files?.[0]
-      if (f) handleFile(f)
-    }
-    window.addEventListener('dragover', over)
-    window.addEventListener('dragleave', leave)
-    window.addEventListener('drop', drop)
-    return () => {
-      window.removeEventListener('dragover', over)
-      window.removeEventListener('dragleave', leave)
-      window.removeEventListener('drop', drop)
-    }
-  })
-
-  const runText = async () => {
-    if (!text.trim()) return
-    setBusy(true)
-    setError(null)
-    setResult(null)
-    try {
-      const data = await scanText(text.trim())
-      setResult(data)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const editFood = (i, field, value) => {
-    setResult((r) => {
-      if (!r) return r
-      const foods = r.foods.map((f, idx) => {
-        if (idx !== i) return f
-        const next = { ...f, [field]: field === 'name' ? value : Math.max(0, Number(value) || 0) }
-        return next
-      })
-      const totals = foods.reduce(
-        (a, f) => ({
-          kcal: a.kcal + (f.kcal || 0),
-          protein: a.protein + (f.protein || 0),
-          carbs: a.carbs + (f.carbs || 0),
-          fat: a.fat + (f.fat || 0),
-        }),
-        { kcal: 0, protein: 0, carbs: 0, fat: 0 },
-      )
-      return {
-        ...r,
-        foods,
-        totals: {
-          kcal: round(totals.kcal),
-          protein: one(totals.protein),
-          carbs: one(totals.carbs),
-          fat: one(totals.fat),
-        },
-      }
-    })
-  }
-
-  const removeFood = (i) => {
-    setResult((r) => {
-      if (!r) return r
-      const foods = r.foods.filter((_, idx) => idx !== i)
-      const totals = foods.reduce(
-        (a, f) => ({
-          kcal: a.kcal + (f.kcal || 0),
-          protein: a.protein + (f.protein || 0),
-          carbs: a.carbs + (f.carbs || 0),
-          fat: a.fat + (f.fat || 0),
-        }),
-        { kcal: 0, protein: 0, carbs: 0, fat: 0 },
-      )
-      return {
-        ...r,
-        foods,
-        totals: {
-          kcal: round(totals.kcal),
-          protein: one(totals.protein),
-          carbs: one(totals.carbs),
-          fat: one(totals.fat),
-        },
-      }
-    })
-  }
-
-  const addToLog = () => {
-    if (!result?.foods?.length) return
-    setLog((db) =>
-      addEntry(
-        db,
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          ts: Date.now(),
-          items: result.foods.map((f) => f.name).join(', '),
-          totals: result.totals,
-          slot: targetSlot,
-          shot: result.shots || 0,
-        },
-        viewDay,
-      ),
-    )
-    reset()
-  }
-
-  const undo = (id) => setLog((db) => removeEntry(db, id, viewDay))
-  const clearToday = () => setLog((db) => clearDay(db, viewDay))
-  const moveTo = (id, slot) => setLog((db) => moveEntry(db, id, slot, viewDay))
-
-  // Tapping ＋ on a diary slot sets where the next scan lands.
-  const addToSlot = (slot) => {
-    setTargetSlot(slot)
-    setResult(null)
-    setLabel(null)
+  const backToDiary = () => {
+    setView('diary')
+    setPicked(null)
+    setScanResult(null)
     setShots([])
-    setText('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setQuery('')
+    setQuickText('')
+    setError(null)
+  }
+
+  const saveCustom = () => {
+    if (!picked) return
+    const exists = customFoods.some((f) => f.name.toLowerCase() === picked.name.toLowerCase())
+    if (exists) return
+    const next = [...customFoods, { ...picked, cat: picked.cat || 'My Foods' }]
+    setCustomFoods(next)
+    saveCustomFoods(next)
   }
 
   const downloadCsv = () => {
-    const csv = exportCsv(log)
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const blob = new Blob([exportCsv(db)], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `nutriscan-${today}.csv`
+    a.download = `nutriscan-${dayKey()}.csv`
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 4000)
   }
 
-  return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-icon">🥗</span>
-          <div>
-            <h1>NutriScan</h1>
-            <p className="tagline">Photo → calories, protein &amp; carbs</p>
+  const pctOf = (v, g) => (g > 0 ? Math.min(100, (v / g) * 100) : 0)
+  const pickedTotals = picked ? toTotals(picked, grams) : null
+
+  // ================= DIARY =================
+  if (view === 'diary') {
+    return (
+      <div className="app">
+        <header className="mfp-top">
+          <button className="nav-arrow" onClick={() => setViewDay(addDays(viewDay, -1))}>
+            ‹
+          </button>
+          <div className="mfp-day">
+            <h1>{dayLabel(viewDay)}</h1>
+            <span>{viewDay}</span>
           </div>
-        </div>
-        <Settings
-          goals={goals}
-          setGoals={setGoals}
-          mode={hitMode}
-          setMode={setHitMode}
-          thresholds={thresholds}
-          setThresholds={setThresholds}
-        />
-      </header>
-
-      <section className="rings">
-        <Ring value={eaten.kcal} goal={goals.kcal} color="#f97316" label="Calories" unit="" />
-        <Ring value={eaten.protein} goal={goals.protein} color="#22c55e" label="Protein" unit="g" />
-        <Ring value={eaten.carbs} goal={goals.carbs} color="#38bdf8" label="Carbs" unit="g" />
-        <Ring value={eaten.fat} goal={goals.fat} color="#a855f7" label="Fat" unit="g" />
-      </section>
-
-      <div className="mode-tabs">
-        <button className={`tab ${tab === 'photo' ? 'active' : ''}`} onClick={() => { setTab('photo'); reset() }}>
-          📷 Scan food
-        </button>
-        <button className={`tab ${tab === 'text' ? 'active' : ''}`} onClick={() => { setTab('text'); reset() }}>
-          ✏️ Type it
-        </button>
-        <button className={`tab ${tab === 'label' ? 'active' : ''}`} onClick={() => { setTab('label'); reset() }}>
-          🏷 Label
-        </button>
-      </div>
-
-      {tab !== 'text' && !result && !label && (
-        <>
-          <section
-            className={`dropzone ${dragOver ? 'over' : ''} ${shots.length ? 'has-shots' : ''}`}
-            onClick={() => !busy && fileRef.current?.click()}
+          <button
+            className="nav-arrow"
+            onClick={() => setViewDay(addDays(viewDay, 1))}
+            disabled={isToday(viewDay)}
           >
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              hidden
-              onChange={(e) => {
-                handleFile(e.target.files?.[0])
-                e.target.value = ''
-              }}
-            />
-            <div className="dz-icon">
-              {busy ? '🔍' : dragOver ? '📥' : tab === 'label' ? '🏷' : shots.length ? '➕' : '📷'}
-            </div>
-            <p className="dz-main">
-              {busy
-                ? stage === 'reconciling'
-                  ? 'Cross-checking shots…'
-                  : 'Analysing…'
-                : dragOver
-                  ? 'Drop the photo'
-                  : tab === 'label'
-                    ? 'Snap the nutrition label'
-                    : shots.length
-                      ? 'Add another angle'
-                      : 'Snap your plate'}
-            </p>
-            <p className="dz-sub">
-              {tab === 'label'
-                ? 'Flat, readable, good light — we read per-100 g values'
-                : shots.length
-                  ? 'Up to 3 shots of the same plate — more angles means higher accuracy'
-                  : 'Point at the food. Then add a second and third angle for the most accurate result.'}
-            </p>
-          </section>
+            ›
+          </button>
+        </header>
 
-          {tab === 'photo' && shots.length > 0 && (
-            <section className="shot-strip">
-              {shots.map((s, i) => (
-                <div key={s.id} className="shot">
-                  <img src={s.dataUrl} alt={`shot ${i + 1}`} />
-                  <span className="shot-num">{i + 1}</span>
-                  {!busy && (
-                    <button
-                      className="shot-del"
-                      onClick={() => setShots((all) => all.filter((x) => x.id !== s.id))}
-                      title="Remove"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              ))}
-              {shots.length < 3 && !busy && (
-                <button className="shot-add" onClick={() => fileRef.current?.click()}>
-                  <span>＋</span>
-                  <em>Angle {shots.length + 1}</em>
+        <section className="kcal-hero">
+          <div className="kh-nums">
+            <div>
+              <strong>{goals.kcal - totals.kcal < 0 ? 0 : goals.kcal - totals.kcal}</strong>
+              <span>Remaining</span>
+            </div>
+            <div>
+              <strong>{totals.kcal}</strong>
+              <span>Food</span>
+            </div>
+            <div>
+              <strong>{goals.kcal}</strong>
+              <span>Goal</span>
+            </div>
+          </div>
+          <div className="kh-bar">
+            <div className="kh-fill" style={{ width: `${pctOf(totals.kcal, goals.kcal)}%` }} />
+          </div>
+          {remaining < 0 && <p className="kh-over">{Math.abs(remaining)} kcal over goal</p>}
+        </section>
+
+        <section className="macro-strip">
+          {[
+            ['Carbs', totals.carbs, goals.carbs, 'c', split.carbs],
+            ['Protein', totals.protein, goals.protein, 'p', split.protein],
+            ['Fat', totals.fat, goals.fat, 'f', split.fat],
+          ].map(([label, val, goal, cls, share]) => (
+            <div key={label} className={`ms ms-${cls}`}>
+              <div className="ms-top">
+                <span>{label}</span>
+                <em>{Math.round(val)} / {goal}g</em>
+              </div>
+              <div className="ms-bar">
+                <div className="ms-fill" style={{ width: `${pctOf(val, goal)}%` }} />
+              </div>
+              <span className="ms-share">{share}%</span>
+            </div>
+          ))}
+        </section>
+
+        <section className="meals">
+          {slots.map((slot) => (
+            <div key={slot.id} className="meal-block">
+              <div className="mb-head">
+                <span className="mb-icon">{slot.icon}</span>
+                <strong>{slot.label}</strong>
+                <span className="mb-kcal">{slot.totals.kcal}</span>
+                <button className="mb-add" onClick={() => openAdd(slot.id)}>
+                  ＋ Add Food
                 </button>
+              </div>
+              {slot.entries.length === 0 ? (
+                <p className="mb-empty">No food logged</p>
+              ) : (
+                <ul className="mb-list">
+                  {slot.entries.map((e) => (
+                    <li key={e.id}>
+                      <button className="mb-bullet" onClick={() => setMovingId(movingId === e.id ? null : e.id)}>
+                        ⋮
+                      </button>
+                      <div className="mb-item">
+                        <span className="mb-name">{e.items}</span>
+                        <span className="mb-macros">
+                          {e.totals.kcal} kcal · P {e.totals.protein} C {e.totals.carbs} F {e.totals.fat}
+                        </span>
+                      </div>
+                      <button className="mb-del" onClick={() => remove(e.id)}>
+                        ✕
+                      </button>
+                      {movingId === e.id && (
+                        <div className="move-menu">
+                          {MEALS.filter((m) => m.id !== slot.id).map((m) => (
+                            <button
+                              key={m.id}
+                              onClick={() => {
+                                move(e.id, m.id)
+                                setMovingId(null)
+                              }}
+                            >
+                              {m.icon} Move to {m.label}
+                            </button>
+                          ))}
+                          <button
+                            className="danger"
+                            onClick={() => {
+                              remove(e.id)
+                              setMovingId(null)
+                            }}
+                          >
+                            🗑 Delete
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               )}
-            </section>
-          )}
+            </div>
+          ))}
+        </section>
 
-          {tab === 'photo' && shots.length > 0 && !busy && (
-            <button className="btn primary wide" onClick={runScan}>
-              🔍 Scan {shots.length > 1 ? `${shots.length} shots` : 'this plate'}
-            </button>
-          )}
-        </>
-      )}
+        <BottomNav view={view} setView={setView} />
+      </div>
+    )
+  }
 
-      {tab === 'text' && !result && (
-        <section className="text-panel">
-          <textarea
-            rows={4}
-            placeholder="e.g. nasi lemak with fried chicken and a teh tarik"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={500}
-          />
-          <button className="btn primary" onClick={runText} disabled={busy || !text.trim()}>
-            {busy ? 'Calculating…' : 'Calculate macros'}
+  // ================= ADD FOOD =================
+  if (view === 'add') {
+    return (
+      <div className="app">
+        <header className="page-top">
+          <button className="back" onClick={backToDiary}>
+            ‹
           </button>
-          <div className="examples">
-            {['nasi lemak + fried chicken', '2 roti canai and teh tarik', 'grilled chicken 200g with rice'].map(
-              (ex) => (
-                <button key={ex} className="chip" onClick={() => setText(ex)}>
-                  {ex}
+          <h1>Add Food</h1>
+          <span className="slot-pill">{mealMeta(targetSlot).icon} {mealMeta(targetSlot).label}</span>
+        </header>
+
+        {!picked && !scanResult && (
+          <>
+            <div className="add-tabs">
+              {[
+                ['search', '🔍 Search'],
+                ['scan', '📷 Photo'],
+                ['quick', '✏️ Quick Add'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  className={`atab ${addTab === id ? 'active' : ''}`}
+                  onClick={() => setAddTab(id)}
+                >
+                  {label}
                 </button>
-              ),
+              ))}
+            </div>
+
+            {addTab === 'search' && (
+              <>
+                <input
+                  className="search-input"
+                  type="search"
+                  placeholder="Search 90+ foods…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  autoFocus
+                />
+                <ul className="food-results">
+                  {results.map((f, i) => (
+                    <li key={`${f.name}-${i}`} onClick={() => pickFood(f)}>
+                      <div className="fr-main">
+                        <span className="fr-name">{f.name}</span>
+                        <span className="fr-sub">
+                          {f.custom && <em className="fr-tag">MINE</em>}
+                          {f.cat} · {f.serving}{f.unit ? ` · per ${f.unit}` : ''}
+                        </span>
+                      </div>
+                      <div className="fr-kcal">
+                        <strong>{f.kcal}</strong>
+                        <span>kcal/100g</span>
+                      </div>
+                    </li>
+                  ))}
+                  {!results.length && <p className="no-results">No food matches "{query}"</p>}
+                </ul>
+              </>
             )}
-          </div>
-        </section>
-      )}
 
-      {busy && shots.length > 0 && (
-        <section className="scanning">
-          <img src={shots[0].dataUrl} alt="meal" />
-          <div className="scan-line" />
-          <p>
-            {tab === 'label'
-              ? 'Reading the label…'
-              : stage === 'reconciling'
-                ? `Cross-checking ${shots.length} shots for consensus…`
-                : `Identifying food${shots.length > 1 ? ` (${shots.length} shots)` : ''}…`}
-          </p>
-        </section>
-      )}
+            {addTab === 'scan' && (
+              <>
+                <section
+                  className="dropzone"
+                  onClick={() => !busy && fileRef.current?.click()}
+                >
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    hidden
+                    onChange={(e) => {
+                      addShot(e.target.files?.[0])
+                      e.target.value = ''
+                    }}
+                  />
+                  <div className="dz-icon">{busy ? '🔍' : shots.length ? '➕' : '📷'}</div>
+                  <p className="dz-main">
+                    {busy ? 'Analysing…' : shots.length ? 'Add another angle' : 'Snap your plate'}
+                  </p>
+                  <p className="dz-sub">Up to 3 shots — more angles, higher accuracy</p>
+                </section>
 
-      {error && (
-        <section className="err-card">
-          <p>⚠️ {error}</p>
-          <button className="btn" onClick={reset}>
-            Try again
-          </button>
-        </section>
-      )}
+                {shots.length > 0 && (
+                  <div className="shot-strip">
+                    {shots.map((s, i) => (
+                      <div key={s.id} className="shot">
+                        <img src={s.dataUrl} alt="" />
+                        <span className="shot-num">{i + 1}</span>
+                        {!busy && (
+                          <button
+                            className="shot-del"
+                            onClick={() => setShots((all) => all.filter((x) => x.id !== s.id))}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
-      {label && (
-        <section className="result">
-          <div className="result-head">
-            <h2>{label.productName || 'Nutrition label'}</h2>
-            <button className="btn" onClick={reset}>
-              ✕
-            </button>
-          </div>
-          <p className="label-note">Per 100 g</p>
-          <div className="macro-grid">
-            <div className="macro kcal">
-              <strong>{label.per100.kcal}</strong>
-              <span>kcal</span>
+                {shots.length > 0 && !busy && (
+                  <button className="btn primary wide" onClick={runScan}>
+                    Scan {shots.length > 1 ? `${shots.length} shots` : 'photo'}
+                  </button>
+                )}
+              </>
+            )}
+
+            {addTab === 'quick' && (
+              <>
+                <textarea
+                  className="quick-input"
+                  rows={4}
+                  placeholder="Describe what you ate — e.g. nasi lemak with fried chicken and teh tarik"
+                  value={quickText}
+                  onChange={(e) => setQuickText(e.target.value)}
+                  maxLength={500}
+                />
+                <button
+                  className="btn primary wide"
+                  onClick={runQuick}
+                  disabled={busy || !quickText.trim()}
+                >
+                  {busy ? 'Calculating…' : 'Calculate'}
+                </button>
+              </>
+            )}
+
+            {error && <p className="err-inline">⚠️ {error}</p>}
+          </>
+        )}
+
+        {picked && (
+          <section className="portion-sheet">
+            <h2>{picked.name}</h2>
+            <p className="ps-sub">{picked.cat} · {picked.kcal} kcal per 100 g</p>
+
+            <div className="portion-ctrl">
+              <button onClick={() => setGrams((g) => Math.max(1, g - 10))}>−</button>
+              <div>
+                <input
+                  type="number"
+                  min="1"
+                  value={grams}
+                  onChange={(e) => setGrams(Math.max(1, +e.target.value || 1))}
+                />
+                <span>g</span>
+              </div>
+              <button onClick={() => setGrams((g) => g + 10)}>＋</button>
             </div>
-            <div className="macro p">
-              <strong>{label.per100.protein}</strong>
-              <span>protein g</span>
+
+            <div className="quick-portions">
+              {[50, 100, picked.serving || 150, 200, 300].filter((v, i, a) => a.indexOf(v) === i).map((v) => (
+                <button key={v} className={grams === v ? 'on' : ''} onClick={() => setGrams(v)}>
+                  {v}g
+                </button>
+              ))}
             </div>
-            <div className="macro c">
-              <strong>{label.per100.carbs}</strong>
-              <span>carbs g</span>
-            </div>
-            <div className="macro f">
-              <strong>{label.per100.fat}</strong>
-              <span>fat g</span>
-            </div>
-          </div>
-          <div className="portion-row">
-            <label>
-              Your portion (g)
-              <input
-                type="number"
-                min="1"
-                defaultValue={100}
-                onChange={(e) => {
-                  const g = Math.max(1, +e.target.value || 100)
-                  const s = g / 100
-                  setLabel((l) => ({
-                    ...l,
-                    per100: l.per100,
-                    portion: {
-                      grams: g,
-                      kcal: Math.round(l.per100.kcal * s),
-                      protein: one(l.per100.protein * s),
-                      carbs: one(l.per100.carbs * s),
-                      fat: one(l.per100.fat * s),
-                    },
-                  }))
-                }}
-              />
-            </label>
-            {label.portion && (
-              <div className="portion-out">
-                <strong>{label.portion.kcal} kcal</strong>
-                <span>
-                  P {label.portion.protein}g · C {label.portion.carbs}g · F {label.portion.fat}g
-                </span>
+
+            {pickedTotals && (
+              <div className="portion-macros">
+                <div><strong>{pickedTotals.kcal}</strong><span>kcal</span></div>
+                <div><strong>{pickedTotals.protein}</strong><span>protein</span></div>
+                <div><strong>{pickedTotals.carbs}</strong><span>carbs</span></div>
+                <div><strong>{pickedTotals.fat}</strong><span>fat</span></div>
               </div>
             )}
-          </div>
-          {label.portion && (
-            <button
-              className="btn primary wide"
-              onClick={() => {
-                const p = label.portion
-                setLog((db) =>
-                  addEntry(
-                    db,
-                    {
-                      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                      ts: Date.now(),
-                      items: `${label.productName || 'Label'} ${p.grams}g`,
-                      totals: { kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat },
-                      shot: 1,
-                    },
-                    today,
-                  ),
-                )
-                reset()
-              }}
-            >
-              ＋ Add to today
+
+            <button className="btn primary wide" onClick={addPicked}>
+              ＋ Add to {mealMeta(targetSlot).label}
             </button>
-          )}
+            <button className="btn wide" onClick={saveCustom}>
+              ☆ Save to My Foods
+            </button>
+            <button className="btn link" onClick={() => setPicked(null)}>
+              Back to search
+            </button>
+          </section>
+        )}
+
+        {scanResult && (
+          <section className="portion-sheet">
+            <h2>{scanResult.foods.length} item{scanResult.foods.length > 1 ? 's' : ''} found</h2>
+            <div className="portion-macros">
+              <div><strong>{scanResult.totals.kcal}</strong><span>kcal</span></div>
+              <div><strong>{scanResult.totals.protein}</strong><span>protein</span></div>
+              <div><strong>{scanResult.totals.carbs}</strong><span>carbs</span></div>
+              <div><strong>{scanResult.totals.fat}</strong><span>fat</span></div>
+            </div>
+            <ul className="scan-items">
+              {scanResult.foods.map((f, i) => (
+                <li key={i}>
+                  <span>{f.name}</span>
+                  <em>{f.grams}g · {f.kcal} kcal</em>
+                </li>
+              ))}
+            </ul>
+            {scanResult.note && <p className="note">ℹ️ {scanResult.note}</p>}
+            <button className="btn primary wide" onClick={addScanned}>
+              ＋ Add to {mealMeta(targetSlot).label}
+            </button>
+            <button className="btn link" onClick={() => setScanResult(null)}>
+              Cancel
+            </button>
+          </section>
+        )}
+
+        <BottomNav view={view} setView={setView} />
+      </div>
+    )
+  }
+
+  // ================= PROGRESS =================
+  if (view === 'progress') {
+    return (
+      <div className="app">
+        <header className="page-top">
+          <h1>Progress</h1>
+        </header>
+
+        <section className="stat-row">
+          <div><strong>{stats.daysLogged}</strong><span>days logged</span></div>
+          <div><strong>{stats.streak}</strong><span>streak</span></div>
+          <div><strong>{stats.avgKcal}</strong><span>avg kcal</span></div>
+          <div><strong>{stats.totalEntries}</strong><span>meals</span></div>
         </section>
-      )}
 
-      {result && (
-        <section className="result">
-          <div className="result-head">
-            <h2>
-              {result.foods.length} item{result.foods.length > 1 ? 's' : ''} found
-            </h2>
-            <button className="btn" onClick={reset}>
-              ✕
-            </button>
+        <ContributionGrid
+          db={db}
+          targets={goals}
+          mode={hitMode}
+          thresholds={thresholds}
+          activeDay={viewDay}
+          onPick={(d) => {
+            setViewDay(d)
+            setView('diary')
+          }}
+        />
+
+        <DiaryCharts db={db} day={viewDay} goal={goals.kcal} />
+
+        <section className="hist-block">
+          <div className="hb-head">
+            <h2>Recent days</h2>
+            <button className="btn small" onClick={downloadCsv}>⬇ CSV</button>
           </div>
+          <ul>
+            {hist.map((d) => (
+              <li key={d.day} onClick={() => { setViewDay(d.day); setView('diary') }}>
+                <div>
+                  <strong>{dayLabel(d.day)}</strong>
+                  <span>{d.day} · {d.entries.length} meals</span>
+                </div>
+                <em className={d.totals.kcal > goals.kcal ? 'over' : ''}>{d.totals.kcal} kcal</em>
+              </li>
+            ))}
+            {!hist.length && <p className="no-results">Nothing logged yet</p>}
+          </ul>
+        </section>
 
-          {(result.shots > 0 || result.agreement) && (
-            <div className="accuracy-bar">
-              {result.shots > 0 && (
-                <span className="acc-chip">
-                  📸 {result.shots} shot{result.shots > 1 ? 's' : ''}
-                </span>
-              )}
-              {result.agreement && (
-                <span
-                  className={`acc-chip ${result.agreement === 'unanimous' ? 'good' : result.agreement === 'single' ? 'plain' : 'warn'}`}
+        <BottomNav view={view} setView={setView} />
+      </div>
+    )
+  }
+
+  // ================= SETTINGS =================
+  return (
+    <div className="app">
+      <header className="page-top">
+        <h1>Settings</h1>
+      </header>
+
+      <Settings
+        goals={goals}
+        setGoals={setGoals}
+        mode={hitMode}
+        setMode={setHitMode}
+        thresholds={thresholds}
+        setThresholds={setThresholds}
+      />
+
+      <section className="hist-block">
+        <div className="hb-head">
+          <h2>My Foods</h2>
+          <span className="cnt">{customFoods.length}</span>
+        </div>
+        {customFoods.length === 0 ? (
+          <p className="no-results">Search a food, open it, then tap "Save to My Foods"</p>
+        ) : (
+          <ul>
+            {customFoods.map((f, i) => (
+              <li key={i}>
+                <div>
+                  <strong>{f.name}</strong>
+                  <span>{f.kcal} kcal · P {f.p} C {f.c} F {f.f} per 100g</span>
+                </div>
+                <button
+                  className="mb-del"
+                  onClick={() => {
+                    const next = customFoods.filter((_, idx) => idx !== i)
+                    setCustomFoods(next)
+                    saveCustomFoods(next)
+                  }}
                 >
-                  {result.agreement === 'unanimous'
-                    ? '✓ all readings agree'
-                    : result.agreement === 'single'
-                      ? 'single reading'
-                      : '⚠ readings differ'}
-                </span>
-              )}
-              {result.reference && (
-                <span className="acc-chip plain" title="What the model measured against">
-                  📏 {String(result.reference).slice(0, 40)}
-                </span>
-              )}
-            </div>
-          )}
-
-          {shots.length > 0 && (
-            <img className="result-thumb" src={shots[0].dataUrl} alt="meal" />
-          )}
-
-          <div className="macro-grid">
-            <div className="macro kcal">
-              <strong>{result.totals.kcal}</strong>
-              <span>kcal</span>
-            </div>
-            <div className="macro p">
-              <strong>{result.totals.protein}</strong>
-              <span>protein g</span>
-            </div>
-            <div className="macro c">
-              <strong>{result.totals.carbs}</strong>
-              <span>carbs g</span>
-            </div>
-            <div className="macro f">
-              <strong>{result.totals.fat}</strong>
-              <span>fat g</span>
-            </div>
-          </div>
-
-          <ul className="food-list">
-            {result.foods.map((f, i) => (
-              <li key={`${f.name}-${i}`} className="food-row">
-                <div className="food-main">
-                  <input
-                    className="food-name"
-                    value={f.name}
-                    onChange={(e) => editFood(i, 'name', e.target.value)}
-                  />
-                  <span className={`conf ${f.confidence}`}>{f.confidence}</span>
-                  {f.agreement && f.agreement !== 'single' && (
-                    <span className={`conf ${f.agreement === 'unanimous' ? 'agree' : 'mixed'}`}>
-                      {f.agreement === 'unanimous' ? '✓✓' : '✓'}
-                    </span>
-                  )}
-                </div>
-                <div className="food-nums">
-                  <label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={f.grams}
-                      onChange={(e) => editFood(i, 'grams', e.target.value)}
-                    />
-                    g
-                  </label>
-                  <label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={f.kcal}
-                      onChange={(e) => editFood(i, 'kcal', e.target.value)}
-                    />
-                    kcal
-                  </label>
-                  <label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.1"
-                      value={f.protein}
-                      onChange={(e) => editFood(i, 'protein', e.target.value)}
-                    />
-                    P
-                  </label>
-                  <label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.1"
-                      value={f.carbs}
-                      onChange={(e) => editFood(i, 'carbs', e.target.value)}
-                    />
-                    C
-                  </label>
-                  <label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.1"
-                      value={f.fat}
-                      onChange={(e) => editFood(i, 'fat', e.target.value)}
-                    />
-                    F
-                  </label>
-                  <button className="del" onClick={() => removeFood(i)} title="Remove">
-                    ✕
-                  </button>
-                </div>
+                  ✕
+                </button>
               </li>
             ))}
           </ul>
+        )}
+      </section>
 
-          {result.note && <p className="note">ℹ️ {result.note}</p>}
-
-          <div className="slot-pick">
-            <span className="slot-pick-label">Add to</span>
-            <div className="slot-pick-btns">
-              {MEALS.map((m) => (
-                <button
-                  key={m.id}
-                  className={`slot-btn ${targetSlot === m.id ? 'active' : ''}`}
-                  onClick={() => setTargetSlot(m.id)}
-                >
-                  {m.icon} {m.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button className="btn primary wide" onClick={addToLog}>
-            ＋ Add {result.totals.kcal} kcal to {mealMeta(targetSlot).label}
-          </button>
-        </section>
-      )}
-
-      <ContributionGrid
-        db={log}
-        targets={goals}
-        mode={hitMode}
-        thresholds={thresholds}
-        activeDay={viewDay}
-        onPick={(day) => setViewDay(day)}
-      />
-
-      <Diary
-        db={log}
-        day={viewDay}
-        goal={goals.kcal}
-        onDayChange={setViewDay}
-        onRemove={undo}
-        onMove={moveTo}
-        onAddToSlot={addToSlot}
-      />
-
-      <DiaryCharts db={log} day={viewDay} goal={goals.kcal} />
-
-      {todayEntries.length > 0 && viewDay === today && (
-        <div className="clear-day-wrap">
-          <button className="btn small" onClick={clearToday}>
-            Clear this day
-          </button>
-        </div>
-      )}
-
-      {hist.length > 0 && (
-        <section className="history">
-          <button className="hist-toggle" onClick={() => setShowHistory((s) => !s)}>
-            <span>
-              📅 History
-              <em>
-                {stats.daysLogged} day{stats.daysLogged > 1 ? 's' : ''} logged
-                {stats.streak > 1 ? ` · ${stats.streak}-day streak 🔥` : ''}
-              </em>
-            </span>
-            <span className="chev">{showHistory ? '▾' : '▸'}</span>
-          </button>
-
-          {showHistory && (
-            <div className="hist-body">
-              <div className="hist-stats">
-                <div>
-                  <strong>{stats.daysLogged}</strong>
-                  <span>days</span>
-                </div>
-                <div>
-                  <strong>{stats.avgKcal}</strong>
-                  <span>avg kcal</span>
-                </div>
-                <div>
-                  <strong>{stats.streak}</strong>
-                  <span>streak</span>
-                </div>
-                <div>
-                  <strong>{stats.totalEntries}</strong>
-                  <span>meals</span>
-                </div>
-              </div>
-
-              <div className="hist-actions">
-                <button className="btn small" onClick={downloadCsv}>
-                  ⬇ Export CSV
-                </button>
-              </div>
-
-              <ul className="hist-list">
-                {hist.map((d) => (
-                  <li key={d.day}>
-                    <div className="hist-day">
-                      <strong>{dayLabel(d.day)}</strong>
-                      <span>{d.day}</span>
-                    </div>
-                    <div className="hist-nums">
-                      <strong className={d.totals.kcal > goals.kcal ? 'over' : ''}>
-                        {d.totals.kcal} kcal
-                      </strong>
-                      <span>
-                        P {d.totals.protein} · C {d.totals.carbs} · F {d.totals.fat}
-                      </span>
-                      <span className="hist-count">
-                        {d.entries.length} meal{d.entries.length > 1 ? 's' : ''}
-                      </span>
-                    </div>
-                    <div
-                      className="hist-bar"
-                      title={`${Math.round((d.totals.kcal / (goals.kcal || 1)) * 100)}% of goal`}
-                    >
-                      <div
-                        className={d.totals.kcal > goals.kcal ? 'fill over' : 'fill'}
-                        style={{
-                          width: `${Math.min(100, (d.totals.kcal / (goals.kcal || 1)) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
+      <section className="hist-block">
+        <div className="hb-head"><h2>Data</h2></div>
+        <button className="btn wide" onClick={downloadCsv}>⬇ Export all data (CSV)</button>
+        <button
+          className="btn wide danger-outline"
+          onClick={() => {
+            setDb((d) => clearDay(d, viewDay))
+          }}
+        >
+          🗑 Clear {dayLabel(viewDay)}
+        </button>
+      </section>
 
       <footer className="foot">
-        <p>
-          🍽 Estimates only — portions are inferred from photos, so real values vary. Not medical
-          advice.
-        </p>
-        <p className="foot-sub">Photos are sent to the vision model for analysis and never stored.</p>
+        <p>NutriScan — food diary with AI photo scanning.</p>
+        <p className="foot-sub">Estimates only. Not medical advice.</p>
       </footer>
+
+      <BottomNav view={view} setView={setView} />
     </div>
+  )
+}
+
+function BottomNav({ view, setView }) {
+  return (
+    <nav className="bottom-nav">
+      {[
+        ['diary', '📔', 'Diary'],
+        ['add', '➕', 'Add'],
+        ['progress', '📊', 'Progress'],
+        ['settings', '⚙️', 'More'],
+      ].map(([id, icon, label]) => (
+        <button
+          key={id}
+          className={`bn-item ${view === id ? 'active' : ''} ${id === 'add' ? 'bn-add' : ''}`}
+          onClick={() => {
+            if (id === 'add') {
+              setView('add')
+            } else setView(id)
+          }}
+        >
+          <span className="bn-icon">{icon}</span>
+          <span className="bn-label">{label}</span>
+        </button>
+      ))}
+    </nav>
   )
 }
