@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
 import Diary from './components/Diary.jsx'
 import DiaryCharts from './components/DiaryCharts.jsx'
+import ContributionGrid from './components/ContributionGrid.jsx'
 import {
   MEALS,
   addEntry,
@@ -752,6 +753,13 @@ export default function App() {
           </button>
         </section>
       )}
+
+      <ContributionGrid
+        db={log}
+        goal={goals.kcal}
+        activeDay={viewDay}
+        onPick={(day) => setViewDay(day)}
+      />
 
       <Diary
         db={log}
