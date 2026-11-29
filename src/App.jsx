@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { prepareImage, scanLabel, scanPhotos, scanText } from './lib/api.js'
+import {
+  addEntry,
+  clearDay,
+  dayKey,
+  entriesFor,
+  history,
+  loadAll,
+  removeEntry,
+  summary,
+  totalsOf,
+} from './lib/store.js'
 
 const round = (n) => Math.round(n)
 const one = (n) => Math.round(n * 10) / 10
@@ -15,6 +26,40 @@ function loadGoals() {
     /* private mode */
   }
   return DEFAULT_GOALS
+}
+
+// "Today" / "Yesterday" / "Mon 24 Nov"
+function dayLabel(key) {
+  const today = dayKey()
+  const y = new Date()
+  y.setDate(y.getDate() - 1)
+  if (key === today) return 'Today'
+  if (key === dayKey(y)) return 'Yesterday'
+  const [yy, mm, dd] = key.split('-').map(Number)
+  return new Date(yy, mm - 1, dd).toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+}
+
+function exportCsv(db) {
+  const rows = [['date', 'time', 'items', 'kcal', 'protein_g', 'carbs_g', 'fat_g']]
+  const keys = Object.keys(db).sort()
+  for (const day of keys) {
+    for (const e of db[day]) {
+      rows.push([
+        day,
+        new Date(e.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        `"${String(e.items).replace(/"/g, '""')}"`,
+        e.totals.kcal,
+        e.totals.protein,
+        e.totals.carbs,
+        e.totals.fat,
+      ])
+    }
+  }
+  return rows.map((r) => r.join(',')).join('\n')
 }
 
 function Ring({ value, goal, color, label, unit }) {
@@ -56,11 +101,17 @@ export default function App() {
   const [result, setResult] = useState(null)
   const [label, setLabel] = useState(null)
   const [text, setText] = useState('')
-  const [log, setLog] = useState([])
+  const [log, setLog] = useState(loadAll)
   const [goals, setGoals] = useState(loadGoals)
   const [showGoals, setShowGoals] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const fileRef = useRef(null)
+
+  const today = dayKey()
+  const todayEntries = useMemo(() => entriesFor(log, today), [log, today])
+  const hist = useMemo(() => history(log, 60), [log])
+  const stats = useMemo(() => summary(log), [log])
 
   useEffect(() => {
     try {
@@ -70,19 +121,7 @@ export default function App() {
     }
   }, [goals])
 
-  const eaten = useMemo(
-    () =>
-      log.reduce(
-        (a, e) => ({
-          kcal: a.kcal + e.totals.kcal,
-          protein: a.protein + e.totals.protein,
-          carbs: a.carbs + e.totals.carbs,
-          fat: a.fat + e.totals.fat,
-        }),
-        { kcal: 0, protein: 0, carbs: 0, fat: 0 },
-      ),
-    [log],
-  )
+  const eaten = useMemo(() => totalsOf(todayEntries), [todayEntries])
 
   const reset = () => {
     setResult(null)
@@ -251,20 +290,35 @@ export default function App() {
 
   const addToLog = () => {
     if (!result?.foods?.length) return
-    setLog((l) => [
-      {
-        id: Date.now(),
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        items: result.foods.map((f) => f.name).join(', '),
-        totals: result.totals,
-      },
-      ...l,
-    ])
+    setLog((db) =>
+      addEntry(
+        db,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          ts: Date.now(),
+          items: result.foods.map((f) => f.name).join(', '),
+          totals: result.totals,
+          shot: result.shots || 0,
+        },
+        today,
+      ),
+    )
     reset()
   }
 
-  const undo = (id) => setLog((l) => l.filter((e) => e.id !== id))
-  const clearDay = () => setLog([])
+  const undo = (id) => setLog((db) => removeEntry(db, id, today))
+  const clearToday = () => setLog((db) => clearDay(db, today))
+
+  const downloadCsv = () => {
+    const csv = exportCsv(log)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `nutriscan-${today}.csv`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+  }
 
   return (
     <div className="app">
@@ -516,15 +570,19 @@ export default function App() {
               className="btn primary wide"
               onClick={() => {
                 const p = label.portion
-                setLog((l) => [
-                  {
-                    id: Date.now(),
-                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                    items: `${label.productName || 'Label'} ${p.grams}g`,
-                    totals: { kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat },
-                  },
-                  ...l,
-                ])
+                setLog((db) =>
+                  addEntry(
+                    db,
+                    {
+                      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                      ts: Date.now(),
+                      items: `${label.productName || 'Label'} ${p.grams}g`,
+                      totals: { kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat },
+                      shot: 1,
+                    },
+                    today,
+                  ),
+                )
                 reset()
               }}
             >
@@ -675,19 +733,26 @@ export default function App() {
         </section>
       )}
 
-      {log.length > 0 && (
+      {todayEntries.length > 0 && (
         <section className="log">
           <div className="log-head">
-            <h2>Today</h2>
-            <button className="btn small" onClick={clearDay}>
+            <h2>
+              Today <span className="log-date">{dayLabel(today)}</span>
+            </h2>
+            <button className="btn small" onClick={clearToday}>
               Clear
             </button>
           </div>
           <ul>
-            {log.map((e) => (
+            {todayEntries.map((e) => (
               <li key={e.id}>
                 <div>
-                  <span className="log-time">{e.time}</span>
+                  <span className="log-time">
+                    {new Date(e.ts).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
                   <span className="log-items">{e.items}</span>
                 </div>
                 <div className="log-right">
@@ -702,6 +767,83 @@ export default function App() {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {hist.length > 0 && (
+        <section className="history">
+          <button className="hist-toggle" onClick={() => setShowHistory((s) => !s)}>
+            <span>
+              📅 History
+              <em>
+                {stats.daysLogged} day{stats.daysLogged > 1 ? 's' : ''} logged
+                {stats.streak > 1 ? ` · ${stats.streak}-day streak 🔥` : ''}
+              </em>
+            </span>
+            <span className="chev">{showHistory ? '▾' : '▸'}</span>
+          </button>
+
+          {showHistory && (
+            <div className="hist-body">
+              <div className="hist-stats">
+                <div>
+                  <strong>{stats.daysLogged}</strong>
+                  <span>days</span>
+                </div>
+                <div>
+                  <strong>{stats.avgKcal}</strong>
+                  <span>avg kcal</span>
+                </div>
+                <div>
+                  <strong>{stats.streak}</strong>
+                  <span>streak</span>
+                </div>
+                <div>
+                  <strong>{stats.totalEntries}</strong>
+                  <span>meals</span>
+                </div>
+              </div>
+
+              <div className="hist-actions">
+                <button className="btn small" onClick={downloadCsv}>
+                  ⬇ Export CSV
+                </button>
+              </div>
+
+              <ul className="hist-list">
+                {hist.map((d) => (
+                  <li key={d.day}>
+                    <div className="hist-day">
+                      <strong>{dayLabel(d.day)}</strong>
+                      <span>{d.day}</span>
+                    </div>
+                    <div className="hist-nums">
+                      <strong className={d.totals.kcal > goals.kcal ? 'over' : ''}>
+                        {d.totals.kcal} kcal
+                      </strong>
+                      <span>
+                        P {d.totals.protein} · C {d.totals.carbs} · F {d.totals.fat}
+                      </span>
+                      <span className="hist-count">
+                        {d.entries.length} meal{d.entries.length > 1 ? 's' : ''}
+                      </span>
+                    </div>
+                    <div
+                      className="hist-bar"
+                      title={`${Math.round((d.totals.kcal / (goals.kcal || 1)) * 100)}% of goal`}
+                    >
+                      <div
+                        className={d.totals.kcal > goals.kcal ? 'fill over' : 'fill'}
+                        style={{
+                          width: `${Math.min(100, (d.totals.kcal / (goals.kcal || 1)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
