@@ -1201,6 +1201,81 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- swipeable week ---------- */
+
+.week-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wn-arrow {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  width: 30px;
+  height: 28px;
+  font-size: 15px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: border-color 0.15s;
+}
+
+.wn-arrow:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.wn-arrow:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.wn-label {
+  font-size: 11px;
+  color: var(--dim);
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.week-dots {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+.wd {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  border: none;
+  background: #2b3a48;
+  padding: 0;
+  transition: background 0.2s, transform 0.2s;
+}
+
+.wd.on {
+  background: var(--accent);
+  transform: scale(1.35);
+}
+
+.cell.l0.off,
+.ws-cell.loff {
+  background: transparent;
+  border: 1px dashed #233140;
+}
+
 /* ---------- footer ---------- */
 
 .foot {

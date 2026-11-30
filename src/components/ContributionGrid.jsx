@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { dayKey } from '../lib/store.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -52,6 +52,59 @@ export default function ContributionGrid({
 }) {
   const [hover, setHover] = useState(null)
   const [range, setRange] = useState(weeks)
+  const [weekPage, setWeekPage] = useState(null) // null = follow the latest week
+  const [drag, setDrag] = useState({ x0: null, dx: 0, active: false })
+  const touchRef = useRef({ x0: 0, y0: 0, locked: null })
+
+  // Week strip mode: build calendar weeks (Sun–Sat) that the user can swipe
+  // between. Index 0 is the current week; up to `maxBack` weeks of history.
+  const { weekPages, weekIndex, weekLabel } = useMemo(() => {
+    if (range !== 1) return { weekPages: [], weekIndex: 0, weekLabel: '' }
+
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const currentSunday = new Date(today)
+    currentSunday.setDate(currentSunday.getDate() - currentSunday.getDay())
+
+    const maxBack = 8
+    const pages = []
+    for (let w = maxBack; w >= 0; w--) {
+      const sunday = new Date(currentSunday)
+      sunday.setDate(sunday.getDate() - w * 7)
+      const days = []
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(sunday)
+        d.setDate(d.getDate() + i)
+        const key = keyOf(d)
+        const entries = db[key] || []
+        const kcal = entries.reduce((a, e) => a + (e.totals?.kcal || 0), 0)
+        const protein = entries.reduce((a, e) => a + (e.totals?.protein || 0), 0)
+        days.push({
+          key,
+          date: new Date(d),
+          kcal,
+          protein,
+          level: levelFor({ kcal, protein, meals: entries.length }, targets, mode, thresholds),
+          isToday: key === dayKey(),
+          future: d > today,
+        })
+      }
+      const fmt = (dt) => dt.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+      const first = days[0].date
+      const last = days[6].date
+      // Show the month once when the week sits inside it, twice when it straddles.
+      const sameMonth =
+        first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear()
+      const label = sameMonth
+        ? `${first.getDate()} – ${last.getDate()} ${last.toLocaleDateString(undefined, { month: 'short' })}`
+        : `${fmt(first)} – ${fmt(last)}`
+      pages.push({
+        days,
+        label: w === 0 ? 'This week' : label,
+      })
+    }
+    return { weekPages: pages, weekIndex: pages.length - 1, weekLabel: pages[pages.length - 1].label }
+  }, [db, targets, mode, thresholds, range])
 
   const { columns, monthLabels, totals, days } = useMemo(() => {
     const today = new Date()
@@ -147,8 +200,48 @@ export default function ContributionGrid({
   const columnCount = columns.length || 1
   // Up to two weeks reads far better as a horizontal strip of days than as a
   // grid one or two columns wide.
-  const stripMode = range <= 2
+  const stripMode = range === 1
+  const page = weekPage == null ? weekIndex : Math.min(weekPage, weekIndex)
   const d = active?.date
+
+  const goWeek = useCallback(
+    (delta) => {
+      setWeekPage((p) => {
+        const cur = p == null ? weekIndex : p
+        const next = Math.max(0, Math.min(weekIndex, cur + delta))
+        return next
+      })
+    },
+    [weekIndex],
+  )
+
+  // Horizontal swipe: lock to X only when the gesture is clearly horizontal,
+  // so vertical page scrolling still works.
+  const onTouchStart = (e) => {
+    if (!stripMode) return
+    const t = e.touches[0]
+    touchRef.current = { x0: t.clientX, y0: t.clientY, locked: null }
+    setDrag({ x0: t.clientX, dx: 0, active: true })
+  }
+  const onTouchMove = (e) => {
+    if (!stripMode || touchRef.current.x0 == null) return
+    const t = e.touches[0]
+    const dx = t.clientX - touchRef.current.x0
+    const dy = t.clientY - touchRef.current.y0
+    if (touchRef.current.locked === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      touchRef.current.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+    }
+    if (touchRef.current.locked === 'x') setDrag({ x0: touchRef.current.x0, dx, active: true })
+  }
+  const onTouchEnd = () => {
+    if (!stripMode) return
+    const { dx } = drag
+    if (Math.abs(dx) > 45) goWeek(dx < 0 ? 1 : -1)
+    setDrag({ x0: null, dx: 0, active: false })
+    touchRef.current.x0 = null
+  }
+
+  const stripDays = weekPages[page]?.days || []
 
   // Cell size: fill the container when there's room, never below 11px so a
   // long range overflows into a horizontal scroller instead of shrinking.
@@ -162,9 +255,9 @@ export default function ContributionGrid({
     if (!el) return
     const measure = () => {
       if (stripMode) {
-        const avail = el.clientWidth - GAP * (days.length - 1)
-        const size = Math.floor(avail / (days.length || 1))
-        setCellSize(Math.max(24, Math.min(64, size)))
+        const avail = el.clientWidth - GAP * 6
+        const size = Math.floor(avail / 7)
+        setCellSize(Math.max(30, Math.min(72, size)))
         return
       }
       const avail = el.clientWidth - GUTTER - GAP * (columnCount - 1)
@@ -175,7 +268,7 @@ export default function ContributionGrid({
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [columnCount, stripMode, days.length])
+  }, [columnCount, stripMode, days.length, page])
 
   const dateStr = d
     ? d.toLocaleDateString(undefined, {
@@ -218,26 +311,72 @@ export default function ContributionGrid({
           style={{ width: 'max-content', minWidth: '100%', '--cell-size': `${cellSize}px` }}
         >
           {stripMode ? (
-            /* One/two-week strip: a row of large day squares with weekday labels. */
-            <div className="week-strip">
-              {days.map((day) => (
-                <div key={day.key} className="ws-day">
+            /* Swipeable week: one calendar week per page. */
+            <div className="week-wrap">
+              <div className="week-nav">
+                <button
+                  className="wn-arrow"
+                  onClick={() => goWeek(-1)}
+                  disabled={page === 0}
+                  aria-label="Previous week"
+                >
+                  ‹
+                </button>
+                <span className="wn-label">{weekPages[page]?.label}</span>
+                <button
+                  className="wn-arrow"
+                  onClick={() => goWeek(1)}
+                  disabled={page === weekIndex}
+                  aria-label="Next week"
+                >
+                  ›
+                </button>
+              </div>
+
+              <div
+                className="week-strip"
+                onTouchStart={onTouchStart}
+                onTouchMove={onTouchMove}
+                onTouchEnd={onTouchEnd}
+                style={{
+                  transform: drag.active ? `translateX(${drag.dx * 0.5}px)` : 'none',
+                  transition: drag.active ? 'none' : 'transform 0.22s ease',
+                  opacity: drag.active ? Math.max(0.55, 1 - Math.abs(drag.dx) / 400) : 1,
+                }}
+              >
+                {stripDays.map((day) => (
+                  <div key={day.key} className="ws-day">
+                    <button
+                      className={`cell ws-cell l${day.future ? 'off' : day.level} ${
+                        day.isToday ? 'today' : ''
+                      } ${activeDay === day.key ? 'picked' : ''}`}
+                      onMouseEnter={() => !day.future && setHover(day)}
+                      onMouseLeave={() => setHover(null)}
+                      onClick={() => !day.future && onPick?.(day.key)}
+                      disabled={day.future}
+                      aria-label={`${day.key}: ${day.kcal} kcal, ${day.protein}g protein`}
+                      title={day.future ? 'Not yet' : `${day.key} — ${day.kcal} kcal`}
+                    >
+                      <span className="ws-kcal">{day.kcal > 0 ? day.kcal : ''}</span>
+                    </button>
+                    <span className={`ws-dow ${day.isToday ? 'now' : ''}`}>
+                      {DOW[day.date.getDay()]}
+                    </span>
+                    <span className="ws-num">{day.date.getDate()}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="week-dots">
+                {weekPages.map((p, i) => (
                   <button
-                    className={`cell ws-cell l${day.level} ${day.isToday ? 'today' : ''} ${
-                      activeDay === day.key ? 'picked' : ''
-                    }`}
-                    onMouseEnter={() => setHover(day)}
-                    onMouseLeave={() => setHover(null)}
-                    onClick={() => onPick?.(day.key)}
-                    aria-label={`${day.key}: ${day.kcal} kcal, ${day.protein}g protein`}
-                    title={`${day.key} — ${day.kcal} kcal`}
-                  >
-                    <span className="ws-kcal">{day.kcal > 0 ? day.kcal : ''}</span>
-                  </button>
-                  <span className={`ws-dow ${day.isToday ? 'now' : ''}`}>{DOW[day.date.getDay()]}</span>
-                  <span className="ws-num">{day.date.getDate()}</span>
-                </div>
-              ))}
+                    key={p.label + i}
+                    className={`wd ${i === page ? 'on' : ''}`}
+                    onClick={() => setWeekPage(i)}
+                    aria-label={`Go to ${p.label}`}
+                  />
+                ))}
+              </div>
             </div>
           ) : (
             <>
