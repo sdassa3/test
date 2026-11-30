@@ -1521,11 +1521,11 @@ select {
 
 .contrib-months {
   position: relative;
-  height: 11px;
-  margin-left: 15px;
-  margin-bottom: 3px;
-  font-size: 8.5px;
+  height: 12px;
+  margin-bottom: 4px;
+  font-size: 9px;
   color: var(--dim);
+  width: 100%;
 }
 
 .contrib-months span {
@@ -1537,6 +1537,7 @@ select {
 .contrib-body {
   display: flex;
   gap: 4px;
+  justify-content: flex-start;
 }
 
 .contrib-dow {
@@ -1560,16 +1561,22 @@ select {
   color: var(--dim);
 }
 
+/* Columns are exactly one cell wide so the grid measures predictably and the
+   month labels can be positioned against it. */
 .contrib-grid {
   display: flex;
   gap: var(--cell-gap, 4px);
+  flex: 0 0 auto;
+  min-width: 0;
+  justify-content: flex-start;
 }
 
 .contrib-col {
   display: flex;
   flex-direction: column;
   gap: var(--cell-gap, 4px);
-  flex-shrink: 0;
+  width: var(--cell-size, 26px);
+  flex: 0 0 auto;
 }
 
 /* Cells grow to fill the row, 26-52px — big enough to tap comfortably. */
@@ -1582,6 +1589,13 @@ select {
   border: none;
   background: #16212c;
   flex: 0 0 auto;
+}
+
+/* In the month grid each column is exactly one cell wide, so the squares stay
+   square at every screen width and line up with the month labels. */
+.contrib-grid .cell {
+  width: var(--cell-size, 26px);
+  height: var(--cell-size, 26px);
 }
 
 button.cell {

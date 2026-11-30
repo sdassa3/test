@@ -246,7 +246,9 @@ export default function ContributionGrid({
   // Cell size: fill the container when there's room, never below 11px so a
   // long range overflows into a horizontal scroller instead of shrinking.
   const scrollRef = useRef(null)
+  const gridRef = useRef(null)
   const [cellSize, setCellSize] = useState(26)
+  const [gridOffset, setGridOffset] = useState(18)
   const GAP = 4
   const GUTTER = 19 // day-of-week column + gap, scaled to the bigger cells
 
@@ -260,9 +262,12 @@ export default function ContributionGrid({
         setCellSize(Math.max(34, Math.min(84, size)))
         return
       }
-      const avail = el.clientWidth - GUTTER - GAP * (columnCount - 1)
+      // Gutter (14px) + body gap (4px) come off the top; columns share what's
+      // left evenly and stretch to fill the panel.
+      const avail = el.clientWidth - 18 - GAP * (columnCount - 1)
       const size = Math.floor(avail / columnCount)
-      setCellSize(Math.max(26, Math.min(52, size)))
+      setCellSize(Math.max(26, Math.min(96, size)))
+      setGridOffset(18)
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -384,7 +389,7 @@ export default function ContributionGrid({
                 {monthLabels.map((m) => (
                   <span
                     key={`${m.label}-${m.index}`}
-                    style={{ left: `${m.index * (cellSize + GAP)}px` }}
+                    style={{ left: `${gridOffset + m.index * (cellSize + GAP)}px` }}
                   >
                     {m.label}
                   </span>
@@ -400,7 +405,7 @@ export default function ContributionGrid({
                   ))}
                 </div>
 
-                <div className="contrib-grid">
+                <div className="contrib-grid" ref={gridRef}>
                   {columns.map((col, ci) => (
                     <div key={ci} className="contrib-col">
                       {Array.from({ length: 7 }).map((_, ri) => {
