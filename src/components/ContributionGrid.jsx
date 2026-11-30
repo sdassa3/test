@@ -246,8 +246,8 @@ export default function ContributionGrid({
   // Cell size: fill the container when there's room, never below 11px so a
   // long range overflows into a horizontal scroller instead of shrinking.
   const scrollRef = useRef(null)
-  const [cellSize, setCellSize] = useState(11)
-  const GAP = 2
+  const [cellSize, setCellSize] = useState(14)
+  const GAP = 3
   const GUTTER = 15 // day-of-week column + gap
 
   useEffect(() => {
@@ -257,12 +257,12 @@ export default function ContributionGrid({
       if (stripMode) {
         const avail = el.clientWidth - GAP * 6
         const size = Math.floor(avail / 7)
-        setCellSize(Math.max(30, Math.min(72, size)))
+        setCellSize(Math.max(34, Math.min(84, size)))
         return
       }
       const avail = el.clientWidth - GUTTER - GAP * (columnCount - 1)
       const size = Math.floor(avail / columnCount)
-      setCellSize(Math.max(11, Math.min(20, size)))
+      setCellSize(Math.max(14, Math.min(26, size)))
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -292,13 +292,13 @@ export default function ContributionGrid({
             {totals.hitCount} hit{totals.hitCount === 1 ? '' : 's'} · {totals.streak} streak
           </span>
           <div className="range-toggle">
-            {[1, 4, 12].map((w) => (
+            {[1, 4].map((w) => (
               <button
                 key={w}
                 className={`rt ${range === w ? 'active' : ''}`}
                 onClick={() => setRange(w)}
               >
-                {w === 1 ? '1w' : w === 4 ? '1m' : '3m'}
+                {w === 1 ? '1w' : '1m'}
               </button>
             ))}
           </div>
