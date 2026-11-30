@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { dayKey } from '../lib/store.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -46,18 +46,19 @@ export default function ContributionGrid({
   targets,
   mode = 'kcal',
   thresholds = { low: 0.5, mid: 0.8 },
-  weeks = 26,
+  weeks = 12,
   onPick,
   activeDay,
 }) {
   const [hover, setHover] = useState(null)
+  const [range, setRange] = useState(weeks)
 
   const { columns, monthLabels, totals } = useMemo(() => {
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
     const start = new Date(today)
-    start.setDate(start.getDate() - (weeks * 7 - 1))
+    start.setDate(start.getDate() - (range * 7 - 1))
     start.setDate(start.getDate() - start.getDay())
 
     const cols = []
@@ -130,10 +131,32 @@ export default function ContributionGrid({
       monthLabels: labels,
       totals: { logged, hitCount, streak, bestStreak },
     }
-  }, [db, targets, mode, thresholds, weeks])
+  }, [db, targets, mode, thresholds, range])
 
   const active = hover
+  const columnCount = columns.length || 1
   const d = active?.date
+
+  // Cell size: fill the container when there's room, never below 11px so a
+  // long range overflows into a horizontal scroller instead of shrinking.
+  const scrollRef = useRef(null)
+  const [cellSize, setCellSize] = useState(11)
+  const GAP = 2
+  const GUTTER = 15 // day-of-week column + gap
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const measure = () => {
+      const avail = el.clientWidth - GUTTER - GAP * (columnCount - 1)
+      const size = Math.floor(avail / columnCount)
+      setCellSize(Math.max(11, Math.min(20, size)))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [columnCount])
   const dateStr = d
     ? d.toLocaleDateString(undefined, {
         weekday: 'short',
@@ -151,16 +174,35 @@ export default function ContributionGrid({
     <section className="contrib">
       <div className="contrib-head">
         <h2>Activity</h2>
-        <span className="contrib-sub">
-          {totals.hitCount} target hit{totals.hitCount === 1 ? '' : 's'} · {totals.streak} streak
-        </span>
+        <div className="contrib-head-right">
+          <span className="contrib-sub">
+            {totals.hitCount} hit{totals.hitCount === 1 ? '' : 's'} · {totals.streak} streak
+          </span>
+          <div className="range-toggle">
+            {[12, 26].map((w) => (
+              <button
+                key={w}
+                className={`rt ${range === w ? 'active' : ''}`}
+                onClick={() => setRange(w)}
+              >
+                {w}w
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
-      <div className="contrib-scroll">
-        <div className="contrib-inner">
+      <div className="contrib-scroll" ref={scrollRef}>
+        <div
+          className="contrib-inner"
+          style={{ width: 'max-content', minWidth: '100%', '--cell-size': `${cellSize}px` }}
+        >
           <div className="contrib-months">
             {monthLabels.map((m) => (
-              <span key={`${m.label}-${m.index}`} style={{ gridColumnStart: m.index + 1 }}>
+              <span
+                key={`${m.label}-${m.index}`}
+                style={{ left: `${m.index * (cellSize + GAP)}px` }}
+              >
                 {m.label}
               </span>
             ))}

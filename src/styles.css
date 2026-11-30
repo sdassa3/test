@@ -1330,28 +1330,58 @@ select {
   color: var(--dim);
 }
 
+.contrib-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.range-toggle {
+  display: flex;
+  gap: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.rt {
+  background: none;
+  border: none;
+  color: var(--dim);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+
+.rt.active {
+  background: #1c2a38;
+  color: var(--text);
+}
+
 .contrib-scroll {
   overflow-x: auto;
   padding-bottom: 2px;
 }
 
 .contrib-inner {
-  min-width: max-content;
+  min-width: 0;
 }
 
 .contrib-months {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 13px;
-  gap: 3px;
+  position: relative;
+  height: 11px;
   margin-left: 15px;
-  margin-bottom: 4px;
-  font-size: 9px;
+  margin-bottom: 3px;
+  font-size: 8.5px;
   color: var(--dim);
-  height: 12px;
 }
 
 .contrib-months span {
+  position: absolute;
+  top: 0;
   white-space: nowrap;
 }
 
@@ -1363,16 +1393,18 @@ select {
 .contrib-dow {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--cell-gap, 2px);
   width: 11px;
   flex-shrink: 0;
+  padding-top: 0;
 }
 
 .contrib-dow span {
-  height: 10px;
-  font-size: 8px;
+  width: 11px;
+  height: var(--cell-size, 11px);
+  font-size: 7px;
   color: transparent;
-  line-height: 10px;
+  line-height: var(--cell-size, 11px);
   text-align: center;
 }
 
@@ -1382,23 +1414,27 @@ select {
 
 .contrib-grid {
   display: flex;
-  gap: 3px;
+  gap: var(--cell-gap, 2px);
 }
 
 .contrib-col {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--cell-gap, 2px);
+  flex-shrink: 0;
 }
 
+/* Cells grow to fill the row on wide screens, never below 11px — so a long
+   range overflows into a horizontal scroller instead of shrinking to dots. */
 .cell {
-  width: 10px;
-  height: 10px;
+  width: var(--cell-size, 11px);
+  height: var(--cell-size, 11px);
   border-radius: 2px;
   display: block;
   padding: 0;
   border: none;
   background: #16212c;
+  flex: 0 0 auto;
 }
 
 button.cell {
