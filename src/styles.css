@@ -1542,17 +1542,17 @@ select {
 .contrib-dow {
   display: flex;
   flex-direction: column;
-  gap: var(--cell-gap, 3px);
-  width: 12px;
+  gap: var(--cell-gap, 4px);
+  width: 14px;
   flex-shrink: 0;
 }
 
 .contrib-dow span {
-  width: 12px;
-  height: var(--cell-size, 14px);
-  font-size: 7.5px;
+  width: 14px;
+  height: var(--cell-size, 26px);
+  font-size: 9px;
   color: transparent;
-  line-height: var(--cell-size, 14px);
+  line-height: var(--cell-size, 26px);
   text-align: center;
 }
 
@@ -1562,22 +1562,21 @@ select {
 
 .contrib-grid {
   display: flex;
-  gap: var(--cell-gap, 3px);
+  gap: var(--cell-gap, 4px);
 }
 
 .contrib-col {
   display: flex;
   flex-direction: column;
-  gap: var(--cell-gap, 3px);
+  gap: var(--cell-gap, 4px);
   flex-shrink: 0;
 }
 
-/* Cells grow to fill the row on wide screens, never below 14px — so a long
-   range overflows into a horizontal scroller instead of shrinking to dots. */
+/* Cells grow to fill the row, 26-52px — big enough to tap comfortably. */
 .cell {
-  width: var(--cell-size, 14px);
-  height: var(--cell-size, 14px);
-  border-radius: 3px;
+  width: var(--cell-size, 26px);
+  height: var(--cell-size, 26px);
+  border-radius: 5px;
   display: block;
   padding: 0;
   border: none;

@@ -246,9 +246,9 @@ export default function ContributionGrid({
   // Cell size: fill the container when there's room, never below 11px so a
   // long range overflows into a horizontal scroller instead of shrinking.
   const scrollRef = useRef(null)
-  const [cellSize, setCellSize] = useState(14)
-  const GAP = 3
-  const GUTTER = 15 // day-of-week column + gap
+  const [cellSize, setCellSize] = useState(26)
+  const GAP = 4
+  const GUTTER = 19 // day-of-week column + gap, scaled to the bigger cells
 
   useEffect(() => {
     const el = scrollRef.current
@@ -262,7 +262,7 @@ export default function ContributionGrid({
       }
       const avail = el.clientWidth - GUTTER - GAP * (columnCount - 1)
       const size = Math.floor(avail / columnCount)
-      setCellSize(Math.max(14, Math.min(26, size)))
+      setCellSize(Math.max(26, Math.min(52, size)))
     }
     measure()
     const ro = new ResizeObserver(measure)
