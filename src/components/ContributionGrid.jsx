@@ -46,23 +46,30 @@ export default function ContributionGrid({
   targets,
   mode = 'kcal',
   thresholds = { low: 0.5, mid: 0.8 },
-  weeks = 12,
+  weeks = 1,
   onPick,
   activeDay,
 }) {
   const [hover, setHover] = useState(null)
   const [range, setRange] = useState(weeks)
 
-  const { columns, monthLabels, totals } = useMemo(() => {
+  const { columns, monthLabels, totals, days } = useMemo(() => {
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
     const start = new Date(today)
-    start.setDate(start.getDate() - (range * 7 - 1))
-    start.setDate(start.getDate() - start.getDay())
+    if (range === 1) {
+      // Exactly the last 7 days, ending today — not a calendar week with
+      // leading days from the previous one.
+      start.setDate(start.getDate() - 6)
+    } else {
+      start.setDate(start.getDate() - (range * 7 - 1))
+      start.setDate(start.getDate() - start.getDay())
+    }
 
     const cols = []
     const labels = []
+    const flat = []
     let run = 0
     let bestStreak = 0
     let logged = 0
@@ -99,7 +106,7 @@ export default function ContributionGrid({
         lastMonth = m
       }
 
-      week.push({
+      const day = {
         key,
         date: new Date(cursor),
         kcal,
@@ -107,7 +114,9 @@ export default function ContributionGrid({
         level,
         count: meals,
         isToday: key === dayKey(),
-      })
+      }
+      week.push(day)
+      flat.push(day)
 
       if (cursor.getDay() === 6) {
         cols.push(week)
@@ -129,12 +138,16 @@ export default function ContributionGrid({
     return {
       columns: cols,
       monthLabels: labels,
+      days: flat,
       totals: { logged, hitCount, streak, bestStreak },
     }
   }, [db, targets, mode, thresholds, range])
 
   const active = hover
   const columnCount = columns.length || 1
+  // Up to two weeks reads far better as a horizontal strip of days than as a
+  // grid one or two columns wide.
+  const stripMode = range <= 2
   const d = active?.date
 
   // Cell size: fill the container when there's room, never below 11px so a
@@ -148,6 +161,12 @@ export default function ContributionGrid({
     const el = scrollRef.current
     if (!el) return
     const measure = () => {
+      if (stripMode) {
+        const avail = el.clientWidth - GAP * (days.length - 1)
+        const size = Math.floor(avail / (days.length || 1))
+        setCellSize(Math.max(24, Math.min(64, size)))
+        return
+      }
       const avail = el.clientWidth - GUTTER - GAP * (columnCount - 1)
       const size = Math.floor(avail / columnCount)
       setCellSize(Math.max(11, Math.min(20, size)))
@@ -156,7 +175,8 @@ export default function ContributionGrid({
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [columnCount])
+  }, [columnCount, stripMode, days.length])
+
   const dateStr = d
     ? d.toLocaleDateString(undefined, {
         weekday: 'short',
@@ -179,13 +199,13 @@ export default function ContributionGrid({
             {totals.hitCount} hit{totals.hitCount === 1 ? '' : 's'} · {totals.streak} streak
           </span>
           <div className="range-toggle">
-            {[12, 26].map((w) => (
+            {[1, 4, 12].map((w) => (
               <button
                 key={w}
                 className={`rt ${range === w ? 'active' : ''}`}
                 onClick={() => setRange(w)}
               >
-                {w}w
+                {w === 1 ? '1w' : w === 4 ? '1m' : '3m'}
               </button>
             ))}
           </div>
@@ -197,52 +217,78 @@ export default function ContributionGrid({
           className="contrib-inner"
           style={{ width: 'max-content', minWidth: '100%', '--cell-size': `${cellSize}px` }}
         >
-          <div className="contrib-months">
-            {monthLabels.map((m) => (
-              <span
-                key={`${m.label}-${m.index}`}
-                style={{ left: `${m.index * (cellSize + GAP)}px` }}
-              >
-                {m.label}
-              </span>
-            ))}
-          </div>
-
-          <div className="contrib-body">
-            <div className="contrib-dow">
-              {DOW.map((d2, i) => (
-                <span key={i} className={i % 2 === 0 ? 'show' : ''}>
-                  {d2}
-                </span>
-              ))}
-            </div>
-
-            <div className="contrib-grid">
-              {columns.map((col, ci) => (
-                <div key={ci} className="contrib-col">
-                  {Array.from({ length: 7 }).map((_, ri) => {
-                    const cell = col[ri]
-                    if (!cell) return <span key={ri} className="cell blank" />
-                    return (
-                      <button
-                        key={cell.key}
-                        className={`cell l${cell.level} ${cell.isToday ? 'today' : ''} ${
-                          activeDay === cell.key ? 'picked' : ''
-                        }`}
-                        onMouseEnter={() => setHover(cell)}
-                        onMouseLeave={() => setHover(null)}
-                        onFocus={() => setHover(cell)}
-                        onBlur={() => setHover(null)}
-                        onClick={() => onPick?.(cell.key)}
-                        aria-label={`${cell.key}: ${cell.kcal} kcal, ${cell.protein}g protein`}
-                        title={`${cell.key} — ${cell.kcal} kcal`}
-                      />
-                    )
-                  })}
+          {stripMode ? (
+            /* One/two-week strip: a row of large day squares with weekday labels. */
+            <div className="week-strip">
+              {days.map((day) => (
+                <div key={day.key} className="ws-day">
+                  <button
+                    className={`cell ws-cell l${day.level} ${day.isToday ? 'today' : ''} ${
+                      activeDay === day.key ? 'picked' : ''
+                    }`}
+                    onMouseEnter={() => setHover(day)}
+                    onMouseLeave={() => setHover(null)}
+                    onClick={() => onPick?.(day.key)}
+                    aria-label={`${day.key}: ${day.kcal} kcal, ${day.protein}g protein`}
+                    title={`${day.key} — ${day.kcal} kcal`}
+                  >
+                    <span className="ws-kcal">{day.kcal > 0 ? day.kcal : ''}</span>
+                  </button>
+                  <span className={`ws-dow ${day.isToday ? 'now' : ''}`}>{DOW[day.date.getDay()]}</span>
+                  <span className="ws-num">{day.date.getDate()}</span>
                 </div>
               ))}
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="contrib-months">
+                {monthLabels.map((m) => (
+                  <span
+                    key={`${m.label}-${m.index}`}
+                    style={{ left: `${m.index * (cellSize + GAP)}px` }}
+                  >
+                    {m.label}
+                  </span>
+                ))}
+              </div>
+
+              <div className="contrib-body">
+                <div className="contrib-dow">
+                  {DOW.map((d2, i) => (
+                    <span key={i} className={i % 2 === 0 ? 'show' : ''}>
+                      {d2}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="contrib-grid">
+                  {columns.map((col, ci) => (
+                    <div key={ci} className="contrib-col">
+                      {Array.from({ length: 7 }).map((_, ri) => {
+                        const cell = col[ri]
+                        if (!cell) return <span key={ri} className="cell blank" />
+                        return (
+                          <button
+                            key={cell.key}
+                            className={`cell l${cell.level} ${cell.isToday ? 'today' : ''} ${
+                              activeDay === cell.key ? 'picked' : ''
+                            }`}
+                            onMouseEnter={() => setHover(cell)}
+                            onMouseLeave={() => setHover(null)}
+                            onFocus={() => setHover(cell)}
+                            onBlur={() => setHover(null)}
+                            onClick={() => onPick?.(cell.key)}
+                            aria-label={`${cell.key}: ${cell.kcal} kcal, ${cell.protein}g protein`}
+                            title={`${cell.key} — ${cell.kcal} kcal`}
+                          />
+                        )
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

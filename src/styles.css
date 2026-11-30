@@ -1127,6 +1127,80 @@ select {
   line-height: 1.5;
 }
 
+/* ---------- one-week strip ---------- */
+
+.week-strip {
+  display: flex;
+  gap: var(--cell-gap, 2px);
+  justify-content: space-between;
+  padding: 2px 0;
+  width: 100%;
+}
+
+.ws-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ws-cell {
+  width: 100% !important;
+  max-width: 64px;
+  height: auto !important;
+  aspect-ratio: 1 / 1;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  transition: transform 0.12s, outline-color 0.12s;
+}
+
+.ws-cell:hover {
+  transform: translateY(-2px);
+  outline: 1px solid var(--dim);
+}
+
+.ws-kcal {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.82);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.ws-cell.l0 .ws-kcal {
+  color: transparent;
+}
+
+.ws-cell.l3 .ws-kcal,
+.ws-cell.l4 .ws-kcal {
+  color: #06210f;
+}
+
+.ws-dow {
+  font-size: 9px;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  line-height: 1;
+}
+
+.ws-dow.now {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.ws-num {
+  font-size: 8.5px;
+  color: #4b5a68;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- footer ---------- */
 
 .foot {
