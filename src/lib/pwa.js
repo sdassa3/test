@@ -43,7 +43,7 @@ export function useInstallPrompt() {
 export function shortcutTarget() {
   try {
     const action = new URLSearchParams(window.location.search).get('action')
-    if (action === 'add' || action === 'progress' || action === 'diary') return action
+    if (['add', 'progress', 'diary', 'guide', 'settings'].includes(action)) return action
   } catch {
     /* ignore */
   }

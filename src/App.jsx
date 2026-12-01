@@ -24,6 +24,8 @@ import Settings from './components/Settings.jsx'
 import DiaryCharts from './components/DiaryCharts.jsx'
 import { shortcutTarget, useInstallPrompt } from './lib/pwa.js'
 
+const GUIDE_IMG = '/image/guide.jpg'
+
 const DEFAULT_GOALS = { kcal: 2000, protein: 100, carbs: 250, fat: 65 }
 const DEFAULT_THRESHOLDS = { low: 0.5, mid: 0.8 }
 
@@ -643,6 +645,24 @@ export default function App() {
     )
   }
 
+  // ================= GUIDE =================
+  if (view === 'guide') {
+    return (
+      <div className="app">
+        <header className="page-top">
+          <button className="back" onClick={() => setView('diary')}>‹</button>
+          <h1>Guide</h1>
+          <a className="btn small" href={GUIDE_IMG} download="nutriscan-guide.jpg">⬇ Save</a>
+        </header>
+        <img className="guide-img" src={GUIDE_IMG} alt="NutriScan guide" />
+        <a className="btn primary wide" href={GUIDE_IMG} download="nutriscan-guide.jpg">
+          ⬇ Download image
+        </a>
+        <BottomNav view={view} setView={setView} />
+      </div>
+    )
+  }
+
   // ================= SETTINGS =================
   return (
     <div className="app">
@@ -740,6 +760,7 @@ function BottomNav({ view, setView }) {
         ['diary', '📔', 'Diary'],
         ['add', '➕', 'Add'],
         ['progress', '📊', 'Progress'],
+        ['guide', '🖼', 'Guide'],
         ['settings', '⚙️', 'More'],
       ].map(([id, icon, label]) => (
         <button

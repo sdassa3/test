@@ -491,7 +491,7 @@ select {
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   z-index: 40;
 }
 
@@ -1274,6 +1274,17 @@ select {
 .ws-cell.loff {
   background: transparent;
   border: 1px dashed #233140;
+}
+
+/* ---------- guide page ---------- */
+
+.guide-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
 
 /* ---------- footer ---------- */
